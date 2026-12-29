@@ -74,8 +74,24 @@ Don't read much into the line counts: `rustfmt` spreads Rust code out. Before fo
 - Runs take turns. The numbers are medians of 5 to 7 runs after a warm-up.
 - The two standard priority queues differ inside: Blood's has four children per node, Rust's has two.
 - Both versions were written by Claude, which has seen far more Rust than Blood.
-- This is one program on one computer: Intel i9-14900KF, Linux 7.4, Blood 0.0.26, Rust 1.101.0.
-  Blood is pre-alpha and changes quickly.
+- This is one program on one computer. Blood is pre-alpha and changes quickly.
+
+## Test machine
+
+| | |
+|---|---|
+| CPU | Intel Core i9-14900KF: 8 fast cores (up to 6.0 GHz, 2 threads each) and 16 slow cores (up to 4.4 GHz), 32 threads |
+| Cache | 36 MB L3, 32 MB L2 in total |
+| Memory | 128 GB |
+| Board | MSI PRO Z790-P WIFI |
+| Disk | WD Blue SN580 2 TB NVMe, btrfs |
+| System | CachyOS, Linux 7.4.0-6-cachyos, glibc 2.44 |
+| CPU settings | `intel_pstate`, `powersave` governor, `balance_performance`, turbo on |
+| Memory pages | Transparent huge pages always on |
+| Compilers | Blood 0.0.26, Rust 1.101.0, Clang 23.1.7 |
+
+This is an everyday desktop, with a browser and other programs open during the tests. The 1 and 16 thread runs
+were kept on the fast cores, the 8 thread runs used one thread per fast core, and the 32 thread runs used everything.
 
 ## Run it
 
