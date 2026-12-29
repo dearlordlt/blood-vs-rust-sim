@@ -64,17 +64,42 @@ Blood 639 ms. With `mimalloc` it took 439 and 416 ms.
 
 | | From nothing | After changing one rule |
 |---|---|---|
-| Check only, Blood | **0.12 s** | **0.03 s** |
-| Check only, Rust | 1.37 s | 0.06 s |
-| Debug build, Blood | **0.67 s** | 0.24 s |
-| Debug build, Rust | 1.82 s | **0.13 s** |
-| Release build, Blood | **1.25 s** | 0.81 s |
-| Release build, Rust defaults | 2.02 s | **0.32 s** |
-| Release build, Rust as benchmarked | 5.51 s | 3.78 s |
+| Check only, Blood | **0.14 s** | **0.02 s** |
+| Check only, Rust | 1.32 s | 0.06 s |
+| Debug build, Blood | **0.78 s** | 0.24 s |
+| Debug build, Rust | 1.81 s | **0.14 s** |
+| Release build, Blood | **1.28 s** | 0.81 s |
+| Release build, Rust defaults | 1.99 s | **0.31 s** |
+| Release build, Rust as benchmarked | 5.41 s | 3.72 s |
 
 The Rust benchmarks use its slowest, most optimized settings (`lto = "fat"`, one codegen unit). In a quick test before states were
 added, Rust's default release settings were about 3 to 4% slower to run. Rust's "from nothing" times include compiling
 Rayon, its parallelism library. Blood has that in its standard library, which comes ready-made.
+
+## Testing after a change
+
+A headline feature of Blood is that `blood test` skips tests whose result can't have changed. Both versions have the same 23 tests,
+including one that runs a tiny galaxy for 50 years and expects the same fingerprint in both languages. `tools/retest.py` changes
+one thing at a time and runs the tests again:
+
+| Change | Blood reran | Time | Rust reran | Time | Tests that failed |
+|---|---|---|---|---|---|
+| Nothing | **1 of 23** | 0.37 s | 23 of 23 | **0.04 s** | 0 |
+| A comment | **1 of 23** | 0.39 s | 23 of 23 | **0.12 s** | 0 |
+| How fast people learn | **4 of 23** | 0.51 s | 23 of 23 | **0.12 s** | 1 |
+| Bug: taxes are collected but not paid | **4 of 23** | 0.50 s | 23 of 23 | **0.18 s** | 2 |
+| Bug: pirates take a third | **4 of 23** | 0.51 s | 23 of 23 | **0.15 s** | 2 |
+| Bug: ships sell to the enemy | **4 of 23** | 0.52 s | 23 of 23 | **0.13 s** | 1 |
+| Bug: capitals can rebel | **2 of 23** | 0.51 s | 23 of 23 | **0.13 s** | 1 |
+| The dice, which nearly everything uses | 21 of 23 | 0.57 s | 23 of 23 | **0.16 s** | 2 |
+
+- **The skipping works, and it is precise.** Each change reran only the tests it could affect, and every bug was still caught, by the same
+  tests in both languages.
+- **It doesn't save time here.** These tests take milliseconds, so rerunning them all costs Rust almost nothing, and Blood needs about
+  0.4 to 0.5 seconds either way. It should pay off once the skipped tests would take longer than that. This project is too small to show it.
+- **Tests that use Blood's task system are never skipped.** That is the one that always reruns, the 50-year history. So it pays to test
+  the rules directly instead of through the parallel code.
+- **Skipping doesn't replace good tests.** The 50-year history missed two of the four bugs. The small test for each rule caught them.
 
 ## Size
 
@@ -82,9 +107,10 @@ Rayon, its parallelism library. Blood has that in its standard library, which co
 |---|---|---|
 | Memory, large galaxy, 16 threads | 441 MB | 438 MB |
 | Program | 514 KB | 570 KB (453 KB stripped) |
-| Code, without indentation | 32.8 KB | 32.1 KB |
+| Code, without indentation or tests | 32.8 KB | 32.1 KB |
+| Tests, without indentation | 9.5 KB | 9.9 KB |
 
-Counted in lines, Rust looks longer (1244 against 994), but only because `rustfmt` spreads code out.
+Counted in lines, Rust looks longer (1244 against 994 without tests), but only because `rustfmt` spreads code out.
 
 ## What was different to write
 
@@ -135,6 +161,9 @@ Needs Rust, Blood, Clang 16+ and Python 3.
 ```sh
 tools/build.sh                      # build both
 tools/check.sh                      # same history?
+(cd blood && blood test)            # the rules, in Blood
+(cd rust && cargo test)             # the same rules, in Rust
+tools/retest.py                     # what gets retested after a change?
 tools/bench.py large 10 16          # galaxy, years, threads
 tools/limit.py 16                   # biggest galaxy at one year per second (takes minutes)
 tools/build_times.py                # clean and repeat builds

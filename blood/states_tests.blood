@@ -1,0 +1,101 @@
+namespace galaxy_sim
+
+/// State 0 rules planet 0. State 1 rules planets 1 and 2, around the next star.
+priv fn two_states(g: Galaxy, mut planets: Vec<Planet>) -> Vec<State> {
+    let states = found_states(g, mut planets)
+    for p in mut planets { p.owner = NOBODY }
+    planets[0].owner = 0
+    planets[1].owner = 1
+    planets[2].owner = 1
+    states[0].capital = 0
+    let other = states[0].clone()
+    other.id = 99
+    other.capital = 1
+    states.push(move other)
+    census(mut planets, mut states)
+    states
+}
+
+test "the first state rules its whole star" {
+    let g = Galaxy.parse(tiny_text())?
+    let planets = tiny_planets(g)
+    let states = found_states(g, mut planets)
+    let home = g.sites[states[0].capital].star
+    for i in 0..planets.len() { assert (planets[i].owner == 0) == (g.sites[i].star == home) }
+}
+
+test "a broke state raises taxes and loses ships" {
+    let g = Galaxy.parse(tiny_text())?
+    let planets = tiny_planets(g)
+    let states = two_states(g, mut planets)
+    states[1].treasury = 100
+    states[1].budget()
+    assert states[1].treasury == 0 && states[1].tax == 12 && states[1].fleet == 68
+}
+
+test "a state settles what it can pay for" {
+    let g = Galaxy.parse(tiny_text())?
+    let planets = tiny_planets(g)
+    let states = two_states(g, mut planets)
+    states[1].treasury = 700
+    states[1].plan(1, g, planets, [100, 100])
+    assert states[1].colony == .Some(3)
+    let events = Events {}
+    settle(1, g, mut planets, mut states, mut events)
+    assert planets[3].owner == 1 && states[1].treasury == 200 && events.settled == 1
+}
+
+test "a strong attacker takes the whole star" {
+    let g = Galaxy.parse(tiny_text())?
+    let planets = tiny_planets(g)
+    let states = two_states(g, mut planets)
+    let food = planets[1].stock[FOOD]
+    states[0].fleet = 1000
+    states[0].stance = .Attacking { enemy: 1, years: 0 }
+    states[1].stance = .Defending { enemy: 0 }
+    states[0].plan(0, g, planets, [1000, 100])
+    let events = Events {}
+    wage_war(0, 0, g, mut planets, mut states, mut events)
+    assert planets[1].owner == 0 && planets[2].owner == 0 && events.conquered == 2
+    assert planets[1].unrest == 60 && planets[1].stock[FOOD] == food / 2
+    assert states[0].fleet == 875 && states[1].fleet == 75
+}
+
+test "a weak attacker gives up" {
+    let g = Galaxy.parse(tiny_text())?
+    let planets = tiny_planets(g)
+    let states = two_states(g, mut planets)
+    states[1].fleet = 1000
+    states[0].stance = .Attacking { enemy: 1, years: 0 }
+    states[1].stance = .Defending { enemy: 0 }
+    states[0].plan(0, g, planets, [100, 1000])
+    let events = Events {}
+    wage_war(0, 0, g, mut planets, mut states, mut events)
+    assert planets[1].owner == 1 && events.conquered == 0
+    assert states[0].stance is .Peace
+    assert states[1].stance is .Peace
+}
+
+test "angry planets leave, but not the capital" {
+    let g = Galaxy.parse(tiny_text())?
+    let planets = tiny_planets(g)
+    let states = two_states(g, mut planets)
+    planets[1].unrest = 100
+    planets[2].unrest = 100
+    let events = Events {}
+    rebel(1, g, mut planets, mut states, mut events)
+    assert planets[1].owner == 1 && planets[2].owner != 1 && events.rebelled == 1
+}
+
+test "a war ends when a state is gone" {
+    let g = Galaxy.parse(tiny_text())?
+    let planets = tiny_planets(g)
+    let states = two_states(g, mut planets)
+    states[0].stance = .Attacking { enemy: 1, years: 2 }
+    states[1].stance = .Defending { enemy: 0 }
+    planets[1].owner = 0
+    planets[2].owner = 0
+    census(mut planets, mut states)
+    assert states[0].stance is .Peace
+    assert states[0].planets.len() == 3
+}

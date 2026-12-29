@@ -31,14 +31,14 @@ pub struct Voyage {
 }
 
 /// Working memory for route finding, reused between searches.
-priv struct Search {
+pub struct Search {
     dist: Vec<u32>
     from: Vec<u32>
     touched: Vec<u32>
     queue: std.BinaryHeap<std.Reverse<u64>>
 }
 
-priv fn Search.new(stars: u64) -> Search {
+pub fn Search.new(stars: u64) -> Search {
     Search { dist: Vec.filled(stars, std.u32.MAX), from: Vec.filled(stars, 0), touched: [], queue: std.BinaryHeap.new() }
 }
 

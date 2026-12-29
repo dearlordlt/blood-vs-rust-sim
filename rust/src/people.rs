@@ -275,3 +275,102 @@ pub fn arrive(planets: &mut [Planet]) -> u64 {
     }
     moved
 }
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+    use crate::galaxy::tests::tiny;
+
+    pub fn tiny_planets(g: &Galaxy) -> Vec<Planet> {
+        g.sites
+            .iter()
+            .enumerate()
+            .map(|(i, s)| Planet::settle(s, i, g.seed))
+            .collect()
+    }
+
+    /// The first planet with one farmer, aged 30, whose dice bring no accidents.
+    fn one_farmer(g: &Galaxy) -> Planet {
+        let mut planet = Planet::settle(&g.sites[0], 0, g.seed);
+        planet.people = vec![Person {
+            id: 5,
+            wealth: 1000,
+            skill: 500,
+            age: 30,
+            job: 0,
+            health: 80,
+            mood: 60,
+        }];
+        planet
+    }
+
+    #[test]
+    fn scarce_goods_cost_more_down_to_a_lowest_price() {
+        let mut p = Planet::settle(&tiny().sites[0], 0, 7);
+        assert_eq!(p.price[FOOD], 100);
+        p.stock[FOOD] = 0;
+        p.update_prices();
+        assert_eq!(p.price[FOOD], 400);
+        p.stock[FOOD] = 1_000_000;
+        p.update_prices();
+        assert_eq!(p.price[FOOD], 12);
+    }
+
+    #[test]
+    fn a_fed_person_grows_older_and_healthier() {
+        let g = tiny();
+        let mut p = one_farmer(&g);
+        p.live_a_year(0, &g, &[0; 4], 1);
+        assert_eq!((p.people[0].age, p.people[0].health), (31, 90));
+    }
+
+    #[test]
+    fn a_weak_person_starves_without_food() {
+        let g = tiny();
+        let mut p = one_farmer(&g);
+        p.people[0].health = 30;
+        p.stock[FOOD] = 0;
+        p.live_a_year(0, &g, &[0; 4], 1);
+        assert_eq!(p.died, 1);
+    }
+
+    #[test]
+    fn taxes_move_money_from_people_to_the_state() {
+        let g = tiny();
+        let (mut free, mut taxed) = (one_farmer(&g), one_farmer(&g));
+        taxed.tax = 40;
+        free.live_a_year(0, &g, &[0; 4], 1);
+        taxed.live_a_year(0, &g, &[0; 4], 1);
+        assert!(free.revenue == 0 && taxed.revenue > 0);
+        assert_eq!(
+            i64::from(free.people[0].wealth),
+            i64::from(taxed.people[0].wealth) + taxed.revenue
+        );
+    }
+
+    #[test]
+    fn movers_arrive_and_nobody_is_lost() {
+        let g = tiny();
+        let mut planets = tiny_planets(&g);
+        let id = planets[0].people[0].id;
+        let person = Person {
+            ..planets[0].people[0]
+        };
+        planets[0].leaving.push((3, person));
+        assert_eq!(arrive(&mut planets), 1);
+        assert_eq!(
+            (planets[3].people.len(), planets[3].people[40].id),
+            (41, id)
+        );
+        assert!(planets[0].leaving.is_empty());
+    }
+
+    #[test]
+    fn war_makes_a_planet_less_appealing() {
+        let g = tiny();
+        let mut p = one_farmer(&g);
+        let peace = p.appeal(&g.sites[0]);
+        p.enemy = 1;
+        assert_eq!(p.appeal(&g.sites[0]), peace - 50);
+    }
+}

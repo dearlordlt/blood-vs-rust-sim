@@ -1,0 +1,65 @@
+namespace galaxy_sim
+
+/// The first planet with one farmer, aged 30, whose dice bring no accidents.
+priv fn one_farmer(g: Galaxy) -> Planet {
+    let planet = Planet.settle(g.sites[0], 0, g.seed)
+    planet.people = [Person { id: 5, wealth: 1000, skill: 500, age: 30, job: 0, health: 80, mood: 60 }]
+    planet
+}
+
+test "scarce goods cost more, down to a lowest price" {
+    let g = Galaxy.parse(tiny_text())?
+    let p = Planet.settle(g.sites[0], 0, 7)
+    assert p.price[FOOD] == 100
+    p.stock[FOOD] = 0
+    p.update_prices()
+    assert p.price[FOOD] == 400
+    p.stock[FOOD] = 1_000_000
+    p.update_prices()
+    assert p.price[FOOD] == 12
+}
+
+test "a fed person grows older and healthier" {
+    let g = Galaxy.parse(tiny_text())?
+    let p = one_farmer(g)
+    p.live_a_year(0, g, [0, 0, 0, 0], 1)
+    assert p.people[0].age == 31 && p.people[0].health == 90
+}
+
+test "a weak person starves without food" {
+    let g = Galaxy.parse(tiny_text())?
+    let p = one_farmer(g)
+    p.people[0].health = 30
+    p.stock[FOOD] = 0
+    p.live_a_year(0, g, [0, 0, 0, 0], 1)
+    assert p.died == 1
+}
+
+test "taxes move money from people to the state" {
+    let g = Galaxy.parse(tiny_text())?
+    let free = one_farmer(g)
+    let taxed = one_farmer(g)
+    taxed.tax = 40
+    free.live_a_year(0, g, [0, 0, 0, 0], 1)
+    taxed.live_a_year(0, g, [0, 0, 0, 0], 1)
+    assert free.revenue == 0 && taxed.revenue > 0
+    assert free.people[0].wealth.to_i64() == taxed.people[0].wealth.to_i64() + taxed.revenue
+}
+
+test "movers arrive and nobody is lost" {
+    let g = Galaxy.parse(tiny_text())?
+    let planets = tiny_planets(g)
+    let person = planets[0].people[0]
+    planets[0].leaving.push(Mover { to: 3, person })
+    assert arrive(mut planets) == 1
+    assert planets[3].people.len() == 41 && planets[3].people[40].id == person.id
+    assert planets[0].leaving.is_empty()
+}
+
+test "war makes a planet less appealing" {
+    let g = Galaxy.parse(tiny_text())?
+    let p = one_farmer(g)
+    let peace = p.appeal(g.sites[0])
+    p.enemy = 1
+    assert p.appeal(g.sites[0]) == peace - 50
+}

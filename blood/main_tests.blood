@@ -1,0 +1,22 @@
+namespace galaxy_sim
+
+/// The Rust version has the same test with the same number.
+test "fifty years of history never change" {
+    let g = Galaxy.parse(tiny_text())?
+    let planets = tiny_planets(g)
+    let states = found_states(g, mut planets)
+    let world = World { planets, ships: [Ship.launch(i, g) for i in 0..g.ships], states }
+    let events = Events {}
+    provide { std.tasks.Tasks.Deterministic } {
+        for year in 1..=50u64 {
+            let year_key = mix(g.seed ^ mix(year))
+            live(g, mut world.planets, year_key)
+            let _ = arrive(mut world.planets)
+            for month in 0..12u64 {
+                let _ = trade_month(g, mut world.planets, mut world.ships, mix(year_key.wrapping_add(month)))
+            }
+            govern(g, mut world.planets, mut world.states, year_key, mut events)
+        }
+    }
+    assert fingerprint(world) == 1_592_989_345_378_097_070
+}

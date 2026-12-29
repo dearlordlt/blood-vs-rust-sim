@@ -81,7 +81,7 @@ pub fn State.plan(mut state: State, me: u32, galaxy: Galaxy, planets: [Planet], 
 }
 
 /// Pays the bills, sets the tax and builds ships.
-priv fn State.budget(mut state: State) {
+pub fn State.budget(mut state: State) {
     let count = state.planets.len().to_i64()
     state.fleet -= state.fleet / 10
     state.treasury -= count * (200 + 4 * count)

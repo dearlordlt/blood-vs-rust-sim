@@ -291,3 +291,107 @@ pub fn month(galaxy: &Galaxy, planets: &mut [Planet], ships: &mut [Ship], month_
         .for_each(|planets| planets.iter_mut().for_each(Planet::update_prices));
     sold
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::galaxy::FOOD;
+    use crate::galaxy::tests::tiny;
+    use crate::people::tests::tiny_planets;
+
+    /// Ship 0, docked at planet 0.
+    fn docked(g: &Galaxy) -> Ship {
+        Ship {
+            star: 0,
+            course: Course::Docked { planet: 0, rest: 0 },
+            ..Ship::launch(0, g)
+        }
+    }
+
+    /// Food is cheap on planet 0 and dear everywhere else.
+    fn hungry_neighbours(g: &Galaxy) -> Vec<Planet> {
+        let mut planets = tiny_planets(g);
+        planets[1..].iter_mut().for_each(|p| p.stock[FOOD] = 0);
+        planets.iter_mut().for_each(Planet::update_prices);
+        planets
+    }
+
+    #[test]
+    fn a_ship_buys_what_others_lack() {
+        let g = tiny();
+        let mut ship = docked(&g);
+        ship.act(&g, &hungry_neighbours(&g), 1, &mut Search::new(3));
+        assert!(matches!(ship.course, Course::Loading { planet: 0, .. }));
+        assert_eq!((usize::from(ship.good), ship.cargo), (FOOD, 200));
+    }
+
+    #[test]
+    fn a_ship_does_not_sell_to_the_enemy() {
+        let g = tiny();
+        let mut planets = hungry_neighbours(&g);
+        planets[0].owner = 0;
+        planets[0].enemy = 1;
+        planets[1..].iter_mut().for_each(|p| p.owner = 1);
+        let mut ship = docked(&g);
+        ship.act(&g, &planets, 1, &mut Search::new(3));
+        assert!(matches!(ship.course, Course::Flying(_)));
+        assert_eq!(ship.cargo, 0);
+    }
+
+    #[test]
+    fn pirates_take_half() {
+        let g = tiny();
+        let mut ship = docked(&g);
+        ship.cargo = 101;
+        ship.course = Course::Flying(Voyage {
+            dest: 3,
+            months: 1,
+            route: vec![2],
+        });
+        ship.act(&g, &tiny_planets(&g), 1, &mut Search::new(3));
+        assert_eq!((ship.cargo, ship.lost, ship.star), (50, 51, 2));
+        assert!(matches!(ship.course, Course::Arrived { planet: 3 }));
+    }
+
+    #[test]
+    fn loading_moves_goods_and_money() {
+        let g = tiny();
+        let mut planets = tiny_planets(&g);
+        let before = planets[0].stock[FOOD];
+        let mut ship = docked(&g);
+        ship.cargo = 100;
+        ship.course = Course::Loading {
+            planet: 0,
+            voyage: Voyage {
+                dest: 3,
+                months: 1,
+                route: vec![2, 1],
+            },
+        };
+        assert!(!ship.deal(&mut planets));
+        assert_eq!(planets[0].stock[FOOD], before - 100);
+        assert_eq!(ship.cash, 5000 - 100 - 5);
+    }
+
+    #[test]
+    fn selling_pays_duty_to_the_state() {
+        let g = tiny();
+        let mut planets = tiny_planets(&g);
+        planets[3].owner = 0;
+        let mut ship = docked(&g);
+        ship.cargo = 100;
+        ship.course = Course::Arrived { planet: 3 };
+        assert!(ship.deal(&mut planets));
+        assert_eq!(planets[3].revenue, 5);
+        assert_eq!((ship.cash, ship.cargo), (5000 + 95 - 5, 0));
+    }
+
+    #[test]
+    fn a_broke_ship_gets_help() {
+        let g = tiny();
+        let mut ship = docked(&g);
+        ship.cash = 3;
+        ship.deal(&mut tiny_planets(&g));
+        assert_eq!(ship.cash, 500);
+    }
+}

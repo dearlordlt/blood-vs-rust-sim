@@ -347,3 +347,125 @@ pub fn govern(
         }
     });
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::galaxy::FOOD;
+    use crate::galaxy::tests::tiny;
+    use crate::people::tests::tiny_planets;
+
+    /// State 0 rules planet 0. State 1 rules planets 1 and 2, around the next star.
+    fn two_states(g: &Galaxy, planets: &mut [Planet]) -> Vec<State> {
+        let mut states = found(g, planets);
+        for (planet, owner) in planets.iter_mut().zip([0, 1, 1, NOBODY]) {
+            planet.owner = owner;
+        }
+        states[0].capital = 0;
+        states.push(State::new(99, 1, 100));
+        census(planets, &mut states);
+        states
+    }
+
+    fn at_war(states: &mut [State], years: u32) {
+        states[0].stance = Stance::Attacking { enemy: 1, years };
+        states[1].stance = Stance::Defending { enemy: 0 };
+    }
+
+    #[test]
+    fn the_first_state_rules_its_whole_star() {
+        let g = tiny();
+        let mut planets = tiny_planets(&g);
+        let states = found(&g, &mut planets);
+        let home = g.sites[states[0].capital as usize].star;
+        for (planet, site) in planets.iter().zip(&g.sites) {
+            assert_eq!(planet.owner == 0, site.star == home);
+        }
+    }
+
+    #[test]
+    fn a_broke_state_raises_taxes_and_loses_ships() {
+        let g = tiny();
+        let mut states = two_states(&g, &mut tiny_planets(&g));
+        states[1].treasury = 100;
+        states[1].budget();
+        assert_eq!(
+            (states[1].treasury, states[1].tax, states[1].fleet),
+            (0, 12, 68)
+        );
+    }
+
+    #[test]
+    fn a_state_settles_what_it_can_pay_for() {
+        let g = tiny();
+        let mut planets = tiny_planets(&g);
+        let mut states = two_states(&g, &mut planets);
+        states[1].treasury = 700;
+        states[1].plan(1, &g, &planets, &[100, 100]);
+        assert_eq!(states[1].colony, Some(3));
+        let mut events = Events::default();
+        settle(1, &g, &mut planets, &mut states, &mut events);
+        assert_eq!(
+            (planets[3].owner, states[1].treasury, events.settled),
+            (1, 200, 1)
+        );
+    }
+
+    #[test]
+    fn a_strong_attacker_takes_the_whole_star() {
+        let g = tiny();
+        let mut planets = tiny_planets(&g);
+        let mut states = two_states(&g, &mut planets);
+        let food = planets[1].stock[FOOD];
+        states[0].fleet = 1000;
+        at_war(&mut states, 0);
+        states[0].plan(0, &g, &planets, &[1000, 100]);
+        let mut events = Events::default();
+        wage_war(0, 0, &g, &mut planets, &mut states, &mut events);
+        assert_eq!(
+            (planets[1].owner, planets[2].owner, events.conquered),
+            (0, 0, 2)
+        );
+        assert_eq!((planets[1].unrest, planets[1].stock[FOOD]), (60, food / 2));
+        assert_eq!((states[0].fleet, states[1].fleet), (875, 75));
+    }
+
+    #[test]
+    fn a_weak_attacker_gives_up() {
+        let g = tiny();
+        let mut planets = tiny_planets(&g);
+        let mut states = two_states(&g, &mut planets);
+        states[1].fleet = 1000;
+        at_war(&mut states, 0);
+        states[0].plan(0, &g, &planets, &[100, 1000]);
+        let mut events = Events::default();
+        wage_war(0, 0, &g, &mut planets, &mut states, &mut events);
+        assert_eq!((planets[1].owner, events.conquered), (1, 0));
+        assert!(states.iter().all(|s| matches!(s.stance, Stance::Peace)));
+    }
+
+    #[test]
+    fn angry_planets_leave_but_not_the_capital() {
+        let g = tiny();
+        let mut planets = tiny_planets(&g);
+        let mut states = two_states(&g, &mut planets);
+        planets[1].unrest = 100;
+        planets[2].unrest = 100;
+        let mut events = Events::default();
+        rebel(1, &g, &mut planets, &mut states, &mut events);
+        assert!(planets[1].owner == 1 && planets[2].owner != 1 && events.rebelled == 1);
+    }
+
+    #[test]
+    fn a_war_ends_when_a_state_is_gone() {
+        let g = tiny();
+        let mut planets = tiny_planets(&g);
+        let mut states = two_states(&g, &mut planets);
+        at_war(&mut states, 2);
+        planets[1].owner = 0;
+        planets[2].owner = 0;
+        census(&mut planets, &mut states);
+        assert!(matches!(states[0].stance, Stance::Peace));
+        assert_eq!(states[0].planets.len(), 3);
+    }
+}

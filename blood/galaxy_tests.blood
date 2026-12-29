@@ -1,0 +1,30 @@
+namespace galaxy_sim
+
+/// Three stars in a row, the last one full of pirates, with four planets.
+pub fn tiny_text() -> str {
+    "galaxy v2 seed 7 stars 3 0 0 0 5 9 0 9 9 1023 lanes 2 0 1 2 1 2 1 planets 4 0 100 50 20 10 10 5 1 100 50 40 5 5 9 1 90 30 9 9 9 9 2 100 40 30 10 10 10 ships 4 states 1"
+}
+
+pub fn tiny_planets(galaxy: Galaxy) -> Vec<Planet> {
+    [Planet.settle(galaxy.sites[i], i, galaxy.seed) for i in 0..galaxy.sites.len()]
+}
+
+priv fn parses(text: str) -> bool { (try Galaxy.parse(text)).is_ok() }
+
+test "the dice are SplitMix64" {
+    assert mix(0) == 0xE220_A839_7B1D_CDAF
+}
+
+test "a galaxy file loads" {
+    let g = Galaxy.parse(tiny_text())?
+    assert g.seed == 7 && g.stars.len() == 3 && g.sites.len() == 4 && g.ships == 4 && g.states == 1
+    assert g.stars[1].lanes.len() == 2 && g.stars[1].lanes[1].to == 2 && g.stars[1].lanes[1].months == 1
+    assert g.stars[1].planets.len() == 2 && g.sites[3].rich[FOOD] == 30
+}
+
+test "broken galaxy files are refused" {
+    assert !parses("")
+    assert !parses("galaxy v1 seed 7")
+    assert !parses("galaxy v2 seed 7 stars 1 0 0 0 lanes 1 0 5 1")
+    assert !parses("galaxy v2 seed 99999999999")
+}

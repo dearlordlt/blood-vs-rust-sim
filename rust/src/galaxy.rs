@@ -122,3 +122,48 @@ impl Galaxy {
         })
     }
 }
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+
+    /// Three stars in a row, the last one full of pirates, with four planets.
+    const TINY: &str = "galaxy v2 seed 7 stars 3 0 0 0 5 9 0 9 9 1023 lanes 2 0 1 2 1 2 1 planets 4 0 100 50 20 10 10 5 1 100 50 40 5 5 9 1 90 30 9 9 9 9 2 100 40 30 10 10 10 ships 4 states 1";
+
+    pub fn tiny() -> Galaxy {
+        Galaxy::parse(TINY.as_bytes()).unwrap()
+    }
+
+    #[test]
+    fn the_dice_are_splitmix64() {
+        assert_eq!(mix(0), 0xE220_A839_7B1D_CDAF);
+    }
+
+    #[test]
+    fn a_galaxy_file_loads() {
+        let g = tiny();
+        assert_eq!(
+            (g.seed, g.stars.len(), g.sites.len(), g.ships, g.states),
+            (7, 3, 4, 4, 1)
+        );
+        let middle = &g.stars[1];
+        assert_eq!(
+            (
+                middle.lanes.len(),
+                middle.lanes[1].to,
+                middle.lanes[1].months
+            ),
+            (2, 2, 1)
+        );
+        assert_eq!((middle.planets.len(), g.sites[3].rich[FOOD]), (2, 30));
+    }
+
+    #[test]
+    fn broken_galaxy_files_are_refused() {
+        let parses = |text: &str| Galaxy::parse(text.as_bytes()).is_some();
+        assert!(!parses(""));
+        assert!(!parses("galaxy v1 seed 7"));
+        assert!(!parses("galaxy v2 seed 7 stars 1 0 0 0 lanes 1 0 5 1"));
+        assert!(!parses("galaxy v2 seed 99999999999"));
+    }
+}

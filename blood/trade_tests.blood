@@ -1,0 +1,85 @@
+namespace galaxy_sim
+
+/// Ship 0, docked at planet 0.
+priv fn docked(g: Galaxy) -> Ship {
+    let ship = Ship.launch(0, g)
+    ship.star = 0
+    ship.course = .Docked { planet: 0, rest: 0 }
+    ship
+}
+
+/// Food is cheap on planet 0 and dear everywhere else.
+priv fn hungry_neighbours(g: Galaxy) -> Vec<Planet> {
+    let planets = tiny_planets(g)
+    for i in 1..planets.len() { planets[i].stock[FOOD] = 0 }
+    for p in mut planets { p.update_prices() }
+    planets
+}
+
+test "a ship buys what others lack" {
+    let g = Galaxy.parse(tiny_text())?
+    let planets = hungry_neighbours(g)
+    let ship = docked(g)
+    let search = Search.new(3)
+    ship.act(g, planets, 1, mut search)
+    assert ship.course is .Loading { planet: 0, .. }
+    assert ship.good.to_u64() == FOOD && ship.cargo == 200
+}
+
+test "a ship doesn't sell to the enemy" {
+    let g = Galaxy.parse(tiny_text())?
+    let planets = hungry_neighbours(g)
+    planets[0].owner = 0
+    planets[0].enemy = 1
+    for i in 1..planets.len() { planets[i].owner = 1 }
+    let ship = docked(g)
+    let search = Search.new(3)
+    ship.act(g, planets, 1, mut search)
+    assert ship.course is .Flying(_)
+    assert ship.cargo == 0
+}
+
+test "pirates take half" {
+    let g = Galaxy.parse(tiny_text())?
+    let planets = tiny_planets(g)
+    let ship = docked(g)
+    ship.cargo = 101
+    ship.course = .Flying(Voyage { dest: 3, months: 1, route: [2] })
+    let search = Search.new(3)
+    ship.act(g, planets, 1, mut search)
+    assert ship.cargo == 50 && ship.lost == 51 && ship.star == 2
+    assert ship.course is .Arrived { planet: 3 }
+}
+
+test "loading moves goods and money" {
+    let g = Galaxy.parse(tiny_text())?
+    let planets = tiny_planets(g)
+    let ship = docked(g)
+    let before = planets[0].stock[FOOD]
+    ship.cargo = 100
+    ship.course = .Loading { planet: 0, voyage: Voyage { dest: 3, months: 1, route: [2, 1] } }
+    assert !ship.deal(mut planets)
+    assert planets[0].stock[FOOD] == before - 100
+    assert ship.cash == 5000 - 100 - 5
+}
+
+test "selling pays duty to the state" {
+    let g = Galaxy.parse(tiny_text())?
+    let planets = tiny_planets(g)
+    planets[3].owner = 0
+    let ship = docked(g)
+    ship.cargo = 100
+    ship.course = .Arrived { planet: 3 }
+    assert ship.deal(mut planets)
+    assert planets[3].revenue == 5
+    assert ship.cash == 5000 + 95 - 5 && ship.cargo == 0
+}
+
+test "a broke ship gets help" {
+    let g = Galaxy.parse(tiny_text())?
+    let planets = tiny_planets(g)
+    let ship = docked(g)
+    ship.cash = 3
+    let _ = ship.deal(mut planets)
+    assert ship.cash == 500
+}

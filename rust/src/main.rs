@@ -251,3 +251,43 @@ fn main() -> ExitCode {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The Blood version has the same test with the same number.
+    #[test]
+    fn fifty_years_of_history_never_change() {
+        let g = galaxy::tests::tiny();
+        let mut planets = people::tests::tiny_planets(&g);
+        let states = states::found(&g, &mut planets);
+        let mut world = World {
+            planets,
+            ships: (0..g.ships).map(|i| Ship::launch(i, &g)).collect(),
+            states,
+        };
+        let mut events = Events::default();
+        for year in 1..=50 {
+            let year_key = mix(g.seed ^ mix(year));
+            people::live(&g, &mut world.planets, year_key);
+            people::arrive(&mut world.planets);
+            for month in 0..12 {
+                trade::month(
+                    &g,
+                    &mut world.planets,
+                    &mut world.ships,
+                    mix(year_key.wrapping_add(month)),
+                );
+            }
+            states::govern(
+                &g,
+                &mut world.planets,
+                &mut world.states,
+                year_key,
+                &mut events,
+            );
+        }
+        assert_eq!(fingerprint(&world), 1_592_989_345_378_097_070);
+    }
+}
