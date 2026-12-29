@@ -11,10 +11,12 @@ pub struct Ship {
     pub good: u8
     pub cargo: i64
     pub lost: i64
-    pub state: State
+    /// The star it is at, or last passed.
+    pub star: u32
+    pub course: Course
 }
 
-pub enum State {
+pub enum Course {
     Docked { planet: u32, rest: u32 }
     Loading { planet: u32, voyage: Voyage }
     Flying { voyage: Voyage }
@@ -72,6 +74,7 @@ priv struct Choice {
 /// The best trade in range of `here`.
 priv fn find_deal(ship: Ship, here: u32, galaxy: Galaxy, planets: [Planet], mut search: Search) -> Option<Deal> {
     let price = planets[here].price
+    let enemy = planets[here].enemy
     let load: [i64; 4] = [0; 4]
     let any = false
     for g in 0..GOODS {
@@ -90,6 +93,7 @@ priv fn find_deal(ship: Ship, here: u32, galaxy: Galaxy, planets: [Planet], mut 
         if dist > search.dist[star] { continue }
         for there in galaxy.stars[star].planets {
             if there == here { continue }
+            if planets[there].owner == enemy && enemy != NOBODY { continue }
             let taste = 768 + (mix(ship.id ^ there.to_u64()) & 511).to_i64()
             let offer = planets[there].price
             for g in 0..GOODS {
@@ -123,7 +127,7 @@ priv fn find_deal(ship: Ship, here: u32, galaxy: Galaxy, planets: [Planet], mut 
 }
 
 /// Nothing worth buying: fly on empty to a random planet one lane away.
-priv fn wander(here: u32, r: u64, galaxy: Galaxy) -> State {
+priv fn wander(here: u32, r: u64, galaxy: Galaxy) -> Course {
     let lanes = galaxy.stars[galaxy.sites[here].star].lanes.view_of()
     let lane = lanes[r % lanes.len()]
     let planets = galaxy.stars[lane.to].planets.view_of()
@@ -142,17 +146,17 @@ priv fn lane_months(star: Star, to: u32) -> u32 {
 pub fn Ship.launch(index: u32, galaxy: Galaxy) -> Ship {
     let id = mix(~galaxy.seed ^ mix(index.to_u64()))
     let planet = (id % galaxy.sites.len()).to_u32()
-    Ship { id, cash: 5000, good: 0, cargo: 0, lost: 0, state: .Docked { planet, rest: 0 } }
+    Ship { id, cash: 5000, good: 0, cargo: 0, lost: 0, star: galaxy.sites[planet].star, course: .Docked { planet, rest: 0 } }
 }
 
-/// Takes the ship's state out, leaving a placeholder that costs nothing.
+/// Takes the ship's course out, leaving a placeholder that costs nothing.
 @inline
-priv fn Ship.take_state(mut ship: Ship) -> State {
-    std.mem.replace(mut ship.state, State.Docked { planet: 0, rest: 0 })
+priv fn Ship.take_course(mut ship: Ship) -> Course {
+    std.mem.replace(mut ship.course, Course.Docked { planet: 0, rest: 0 })
 }
 
 pub fn Ship.act(mut ship: Ship, galaxy: Galaxy, planets: [Planet], month_key: u64, mut search: Search) {
-    ship.state = match move ship.take_state() {
+    ship.course = match move ship.take_course() {
         .Docked { planet, rest } => {
             if rest > 0 {
                 .Docked { planet, rest: rest - 1 }
@@ -173,10 +177,11 @@ pub fn Ship.act(mut ship: Ship, galaxy: Galaxy, planets: [Planet], month_key: u6
     }
 }
 
-priv fn Ship.fly(mut ship: Ship, move voyage: Voyage, galaxy: Galaxy, month_key: u64) -> State {
+priv fn Ship.fly(mut ship: Ship, move voyage: Voyage, galaxy: Galaxy, month_key: u64) -> Course {
     voyage.months -= 1
     if voyage.months > 0 { return .Flying(voyage) }
     if (try voyage.route.pop()).ok() is .Some(at) {
+        ship.star = at
         let star = galaxy.stars[at]
         if mix(month_key ^ ship.id) & 1023 < star.danger.to_u64() {
             let stolen = (ship.cargo + 1) / 2
@@ -196,7 +201,7 @@ priv fn Ship.fly(mut ship: Ship, move voyage: Voyage, galaxy: Galaxy, month_key:
 pub fn Ship.deal(mut ship: Ship, mut planets: Vec<Planet>) -> bool {
     let g = ship.good.to_u64()
     let sold = false
-    ship.state = match move ship.take_state() {
+    ship.course = match move ship.take_course() {
         .Loading { planet, voyage } => {
             ship.cargo = std.num.min(ship.cargo, planets[planet].stock[g] / 2)
             if ship.cargo < MIN_LOAD {
@@ -210,7 +215,10 @@ pub fn Ship.deal(mut ship: Ship, mut planets: Vec<Planet>) -> bool {
         }
         .Arrived { planet } => {
             planets[planet].stock[g] += ship.cargo
-            ship.cash += ship.cargo * planets[planet].price[g] / 100
+            let pay = ship.cargo * planets[planet].price[g] / 100
+            let duty = if planets[planet].owner == NOBODY { 0 } else { pay / 20 }
+            planets[planet].revenue += duty
+            ship.cash += pay - duty
             sold = ship.cargo > 0
             ship.cargo = 0
             .Docked { planet, rest: 0 }
@@ -225,7 +233,7 @@ pub fn Ship.deal(mut ship: Ship, mut planets: Vec<Planet>) -> bool {
 /// One month of trade. Returns how many cargoes were sold.
 pub fn trade_month(galaxy: Galaxy, mut planets: Vec<Planet>, mut ships: Vec<Ship>, month_key: u64) -> u64 needs { std.tasks.Tasks } {
     let markets = planets.view_of()
-    std.tasks.par_for_chunks_mut(mut ships.view_of_mut(), 512) { _, mut part =>
+    std.tasks.par_for_chunks_mut(mut ships.view_of_mut(), 128) { _, mut part =>
         let search = Search.new(galaxy.stars.len())
         for i in 0..part.len() { part[i].act(galaxy, markets, month_key, mut search) }
     }

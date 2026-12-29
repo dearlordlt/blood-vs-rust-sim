@@ -1,0 +1,266 @@
+/// Part 3 of the year: states collect taxes, settle, fight and fall apart.
+namespace galaxy_sim
+
+pub struct State {
+    pub id: u64
+    pub capital: u32
+    pub treasury: i64
+    pub tax: i64
+    pub fleet: i64
+    pub stance: Stance
+    /// Its planets, counted once a year. A state without any is gone, and its place is free.
+    pub planets: Vec<u32>
+    pub colony: Option<u32>
+    pub target: Option<u32>
+}
+
+@derive(Copy)
+pub enum Stance {
+    Peace
+    Attacking { enemy: u32, years: u32 }
+    Defending { enemy: u32 }
+}
+
+pub fn Stance.enemy(stance: Stance) -> u32 {
+    match stance {
+        .Peace => NOBODY
+        .Attacking { enemy, .. } => enemy
+        .Defending { enemy } => enemy
+    }
+}
+
+@derive(Copy)
+pub struct Events {
+    pub settled: u64 = 0
+    pub wars: u64 = 0
+    pub conquered: u64 = 0
+    pub rebelled: u64 = 0
+}
+
+priv fn value(planet: Planet, site: Site) -> i64 {
+    planet.people.len().to_i64() + (site.rich[0] + site.rich[1] + site.rich[2] + site.rich[3]) * 2
+}
+
+priv fn State.new(id: u64, capital: u32, fleet: i64) -> State {
+    State { id, capital, treasury: 1000, tax: 10, fleet, stance: .Peace, planets: [], colony: .None, target: .None }
+}
+
+/// Finds the best free planet and the best foreign planet next to this state's own.
+pub fn State.plan(mut state: State, me: u32, galaxy: Galaxy, planets: [Planet], fleets: [i64]) {
+    let attacked: u32 = if state.stance is .Attacking { enemy, .. } { enemy } else { NOBODY }
+    let free: i64 = 0
+    let foreign: i64 = 0
+    let colony: Option<u32> = .None
+    let target: Option<u32> = .None
+    for mine in state.planets {
+        let home = galaxy.sites[mine].star
+        let lanes = galaxy.stars[home].lanes.view_of()
+        for i in 0..lanes.len() + 1 {
+            let star = if i == 0 { home } else { lanes[i - 1].to }
+            for there in galaxy.stars[star].planets {
+                let owner = planets[there].owner
+                if owner == me { continue }
+                let worth = value(planets[there], galaxy.sites[there])
+                if owner == NOBODY {
+                    if worth > free {
+                        free = worth
+                        colony = .Some(there)
+                    }
+                } else if attacked == NOBODY || owner == attacked {
+                    let score = worth * 1000 / (fleets[owner] + 100)
+                    if score > foreign {
+                        foreign = score
+                        target = .Some(there)
+                    }
+                }
+            }
+        }
+    }
+    state.colony = colony
+    state.target = target
+}
+
+/// Pays the bills, sets the tax and builds ships.
+priv fn State.budget(mut state: State) {
+    let count = state.planets.len().to_i64()
+    state.fleet -= state.fleet / 10
+    state.treasury -= count * (200 + 4 * count)
+    if state.treasury < 0 {
+        state.treasury = 0
+        state.fleet -= state.fleet / 4
+        state.tax = std.num.min(state.tax + 2, 40)
+    } else {
+        state.tax = std.num.max(state.tax - 1, 5)
+    }
+    let share: i64 = if state.stance is .Peace { 8 } else { 2 }
+    let spend = state.treasury / share
+    state.treasury -= spend
+    state.fleet += spend / 10
+}
+
+/// The first states: a capital each, and every free planet around the same star.
+pub fn found_states(galaxy: Galaxy, mut planets: Vec<Planet>) -> Vec<State> {
+    let states = Vec.with_capacity<State>(galaxy.states.to_u64())
+    for i in 0..galaxy.states {
+        let id = mix(galaxy.seed ^ mix(0x57A7E << 32 | i.to_u64()))
+        let capital = id % planets.len()
+        while planets[capital].owner != NOBODY { capital = (capital + 1) % planets.len() }
+        for p in galaxy.stars[galaxy.sites[capital].star].planets {
+            if planets[p].owner == NOBODY {
+                planets[p].owner = i
+                planets[p].tax = 10
+            }
+        }
+        states.push(State.new(id, capital.to_u32(), 100))
+    }
+    states
+}
+
+/// Collects taxes and counts planets. Wars against states that are gone end.
+priv fn census(mut planets: Vec<Planet>, mut states: Vec<State>) {
+    for state in mut states { state.planets.clear() }
+    for i in 0..planets.len() {
+        let owner = planets[i].owner
+        if owner != NOBODY {
+            states[owner].planets.push(i.to_u32())
+            states[owner].treasury += planets[i].revenue
+        }
+        planets[i].revenue = 0
+    }
+    for i in 0..states.len() {
+        let enemy = states[i].stance.enemy()
+        if enemy != NOBODY && (states[i].planets.is_empty() || states[enemy].planets.is_empty()) {
+            states[i].stance = .Peace
+            states[enemy].stance = .Peace
+        }
+        if !states[i].planets.is_empty() && planets[states[i].capital].owner != i.to_u32() {
+            let capital = states[i].planets[0]
+            for p in states[i].planets {
+                if planets[p].people.len() > planets[capital].people.len() { capital = p }
+            }
+            states[i].capital = capital
+        }
+    }
+}
+
+priv fn settle(me: u32, galaxy: Galaxy, mut planets: Vec<Planet>, mut states: Vec<State>, mut events: Events) {
+    let .Some(colony) = states[me].colony else { return }
+    for p in galaxy.stars[galaxy.sites[colony].star].planets {
+        if planets[p].owner == NOBODY && states[me].treasury >= 500 {
+            states[me].treasury -= 500
+            planets[p].owner = me
+            planets[p].unrest = 20
+            events.settled += 1
+        }
+    }
+}
+
+priv fn wage_war(me: u32, r: u64, galaxy: Galaxy, mut planets: Vec<Planet>, mut states: Vec<State>, mut events: Events) {
+    let target = states[me].target
+    match states[me].stance {
+        .Peace => {
+            let .Some(goal) = target else { return }
+            let enemy = planets[goal].owner
+            if enemy == NOBODY || enemy == me { return }
+            if r & 1023 < 250 && states[me].fleet * 2 > states[enemy].fleet * 3 && states[enemy].stance.enemy() == NOBODY {
+                states[me].stance = .Attacking { enemy, years: 0 }
+                states[enemy].stance = .Defending { enemy: me }
+                events.wars += 1
+            }
+        }
+        .Attacking { enemy, years } => {
+            let mine = states[me].fleet * (768 + ((r >> 10) & 511).to_i64()) / 1024
+            let theirs = states[enemy].fleet * (768 + ((r >> 20) & 511).to_i64()) / 1024
+            if mine > theirs {
+                states[me].fleet -= states[me].fleet / 8
+                states[enemy].fleet -= states[enemy].fleet / 4
+                if target is .Some(goal) {
+                    for p in galaxy.stars[galaxy.sites[goal].star].planets {
+                        if planets[p].owner == enemy {
+                            planets[p].owner = me
+                            planets[p].unrest = 60
+                            for g in 0..GOODS { planets[p].stock[g] /= 2 }
+                            events.conquered += 1
+                        }
+                    }
+                }
+            } else {
+                states[me].fleet -= states[me].fleet / 4
+                states[enemy].fleet -= states[enemy].fleet / 8
+            }
+            if target is .None || years >= 4 + ((r >> 30) % 8).to_u32() || mine * 2 < theirs {
+                states[me].stance = .Peace
+                states[enemy].stance = .Peace
+            } else {
+                states[me].stance = .Attacking { enemy, years: years + 1 }
+            }
+        }
+        .Defending { .. } => {}
+    }
+}
+
+/// Planets with full unrest break away. Some found a new state with their angry neighbours.
+priv fn rebel(year_key: u64, galaxy: Galaxy, mut planets: Vec<Planet>, mut states: Vec<State>, mut events: Events) {
+    let gone: Vec<u32> = []
+    for i in 0..states.len() {
+        if states[i].planets.is_empty() { gone.push(i.to_u32()) }
+    }
+    let reused: u64 = 0
+    for p in 0..planets.len() {
+        let old = planets[p].owner
+        if old == NOBODY || planets[p].unrest < 100 || states[old].capital == p.to_u32() { continue }
+        events.rebelled += 1
+        planets[p].unrest = 0
+        planets[p].owner = NOBODY
+        let id = mix(year_key ^ mix(p))
+        if id & 7 != 0 { continue }
+        let state = State.new(id, p.to_u32(), 100 + states[old].fleet / 4)
+        let new = states.len().to_u32()
+        if reused < gone.len() {
+            new = gone[reused]
+            reused += 1
+            states[new] = move state
+        } else {
+            states.push(move state)
+        }
+        planets[p].owner = new
+        let home = galaxy.sites[p].star
+        let lanes = galaxy.stars[home].lanes.view_of()
+        for i in 0..lanes.len() + 1 {
+            let star = if i == 0 { home } else { lanes[i - 1].to }
+            for q in galaxy.stars[star].planets {
+                if planets[q].owner == old && planets[q].unrest >= 30 && states[old].capital != q {
+                    planets[q].owner = new
+                    planets[q].unrest = 0
+                    events.rebelled += 1
+                }
+            }
+        }
+    }
+}
+
+pub fn govern(galaxy: Galaxy, mut planets: Vec<Planet>, mut states: Vec<State>, year_key: u64, mut events: Events) needs { std.tasks.Tasks } {
+    census(mut planets, mut states)
+    let fleets: Vec<i64> = [s.fleet for s in states]
+    let seen = planets.view_of()
+    std.tasks.par_for_chunks_mut(mut states.view_of_mut(), 4) { chunk, mut part =>
+        for i in 0..part.len() { part[i].plan((chunk * 4 + i).to_u32(), galaxy, seen, fleets) }
+    }
+    for i in 0..states.len() {
+        if states[i].planets.is_empty() { continue }
+        let me = i.to_u32()
+        let r = mix(year_key ^ states[i].id)
+        states[i].budget()
+        settle(me, galaxy, mut planets, mut states, mut events)
+        wage_war(me, r, galaxy, mut planets, mut states, mut events)
+    }
+    rebel(year_key, galaxy, mut planets, mut states, mut events)
+    let rulers = states.view_of()
+    std.tasks.par_for_chunks_mut(mut planets.view_of_mut(), 256) { _, mut part =>
+        for i in 0..part.len() {
+            let owner = part[i].owner
+            part[i].tax = if owner == NOBODY { 0 } else { rulers[owner].tax }
+            part[i].enemy = if owner == NOBODY { NOBODY } else { rulers[owner].stance.enemy() }
+        }
+    }
+}

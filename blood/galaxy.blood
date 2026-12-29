@@ -32,9 +32,10 @@ pub struct Galaxy {
     pub stars: Vec<Star>
     pub sites: Vec<Site>
     pub ships: u32
+    pub states: u32
 }
 
-/// The text is cut short or not a version 1 galaxy.
+/// The text is cut short or not a version 2 galaxy.
 @derive(Copy, Show)
 pub struct NotAGalaxy {}
 
@@ -70,7 +71,7 @@ priv fn next_below(text: [u8], mut at: u64, limit: u32) -> u32 fails { NotAGalax
 
 pub fn Galaxy.parse(text: [u8]) -> Galaxy fails { NotAGalaxy } {
     let at: u64 = 0
-    if next_number(text, mut at)? != 1 { fail NotAGalaxy {} }
+    if next_number(text, mut at)? != 2 { fail NotAGalaxy {} }
     let seed = next_number(text, mut at)?.to_u64()
 
     let star_count = next_number(text, mut at)?
@@ -101,5 +102,6 @@ pub fn Galaxy.parse(text: [u8]) -> Galaxy fails { NotAGalaxy } {
         sites.push(Site { star, capacity, settlers, rich })
     }
     let ships = next_number(text, mut at)?
-    Galaxy { seed, stars, sites, ships }
+    let states = next_number(text, mut at)?
+    Galaxy { seed, stars, sites, ships, states }
 }

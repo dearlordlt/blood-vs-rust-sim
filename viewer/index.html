@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Galaxy race</title>
+<meta name="viewport" content="width=device-width">
+<style>
+:root { color-scheme: dark; --ground: #17111d; --raised: #261c2f; --ink: #f4ecdf; --soft: #b6a9b8; --blood: #e2364a; --rust: #e08b45; }
+* { box-sizing: border-box; min-width: 0; }
+html, body { height: 100%; }
+body { margin: 0; background: var(--ground); color: var(--ink); font: 16px/1.45 system-ui, sans-serif; display: flex; flex-direction: column; }
+main { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 0 clamp(12px, 3vw, 48px); padding: 14px clamp(12px, 3vw, 40px) 0; }
+section { display: flex; flex-direction: column; min-height: 0; }
+header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+h1 { margin: 0; font-size: clamp(22px, 3vw, 38px); line-height: 1.1; font-weight: 750; }
+.blood h1, .blood .year { color: var(--blood); }
+.rust h1, .rust .year { color: var(--rust); }
+.year { font-size: clamp(30px, 5.4vw, 72px); line-height: 1; font-weight: 750; font-variant-numeric: tabular-nums; }
+.view { flex: 1; min-height: 160px; position: relative; }
+canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.stats { margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(76px, 1fr)); gap: 4px 12px; font-variant-numeric: tabular-nums; }
+.stats div { display: flex; flex-direction: column-reverse; }
+dt { color: var(--soft); font-size: 13px; }
+dd { margin: 0; font-size: clamp(16px, 1.7vw, 21px); font-weight: 650; }
+footer { padding: 12px clamp(12px, 3vw, 40px) 16px; }
+#lead { margin: 0 0 8px; text-align: center; font-size: 18px; font-weight: 650; min-height: 1.45em; }
+.controls { display: flex; flex-wrap: wrap; gap: 10px 22px; align-items: center; justify-content: center; }
+button, select { font: inherit; font-weight: 650; color: var(--ink); background: var(--raised); border: 0; border-radius: 8px; min-height: 44px; padding: 0 16px; outline: none; cursor: pointer; }
+button { background: var(--ink); color: var(--ground); min-width: 104px; }
+label { display: flex; align-items: center; gap: 10px; color: var(--soft); }
+output { color: var(--ink); min-width: 9.5em; font-variant-numeric: tabular-nums; }
+input[type=range] { accent-color: var(--ink); width: clamp(110px, 16vw, 220px); height: 44px; outline: none; }
+#time { flex: 1 1 100%; width: 100%; height: 26px; margin: 0; }
+</style>
+</head>
+<body>
+<main>
+  <section class="blood"><header><h1>Blood</h1><div class="year">0</div></header><div class="view"><canvas></canvas></div><dl class="stats"></dl></section>
+  <section class="rust"><header><h1>Rust</h1><div class="year">0</div></header><div class="view"><canvas></canvas></div><dl class="stats"></dl></section>
+</main>
+<footer>
+  <p id="lead"></p>
+  <div class="controls">
+    <input type="range" id="time" min="0" max="1000" value="0" step="1" aria-label="Moment in the race">
+    <button id="play">Pause</button>
+    <label>Threads <select id="threads"></select></label>
+    <label>Playback <input type="range" id="speed" min="-4" max="2" step="1" value="0"><output id="pace"></output></label>
+  </div>
+</footer>
+<script src="data.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const count = RACE.stars.length / 2;
+const span = Math.max(...RACE.stars) || 1;
+const SIZE = 720, EDGE = 22;                       // territory picture and margin, in its pixels
+const place = v => EDGE + v / span * (SIZE - 2 * EDGE);
+const xs = new Float32Array(count), ys = new Float32Array(count);
+for (let i = 0; i < count; i++) { xs[i] = place(RACE.stars[2 * i]); ys[i] = place(RACE.stars[2 * i + 1]); }
+
+// Which star is nearest to each pixel: its colour is the colour of whoever rules that star.
+const near = new Int32Array(SIZE * SIZE).fill(-1), CELL = 12, across = Math.ceil(SIZE / CELL);
+const REACH = Math.max(9, 0.95 * SIZE / Math.sqrt(count));
+{
+  const cells = Array.from({ length: across * across }, () => []);
+  for (let i = 0; i < count; i++) cells[(ys[i] / CELL | 0) * across + (xs[i] / CELL | 0)].push(i);
+  const ring = Math.ceil(REACH / CELL);
+  for (let y = 0; y < SIZE; y++) for (let x = 0; x < SIZE; x++) {
+    let best = REACH * REACH;
+    const cx = x / CELL | 0, cy = y / CELL | 0;
+    for (let gy = Math.max(0, cy - ring); gy <= Math.min(across - 1, cy + ring); gy++)
+      for (let gx = Math.max(0, cx - ring); gx <= Math.min(across - 1, cx + ring); gx++)
+        for (const i of cells[gy * across + gx]) {
+          const d = (xs[i] - x) ** 2 + (ys[i] - y) ** 2;
+          if (d < best) { best = d; near[y * SIZE + x] = i; }
+        }
+  }
+}
+
+const colours = [];
+function colour(state) {
+  if (!colours[state]) {
+    const h = state * 137.508 % 360, s = [0.62, 0.45, 0.7][state % 3], l = [0.5, 0.62, 0.4][(state / 3 | 0) % 3];
+    const f = n => { const k = (n + h / 30) % 12; return Math.round(255 * (l - s * Math.min(l, 1 - l) * Math.max(-1, Math.min(k - 3, 9 - k, 1)))); };
+    colours[state] = [f(0), f(8), f(4)];
+  }
+  return colours[state];
+}
+
+const FACTS = [["People", s => (s[0] / 1e6).toFixed(2) + " M"], ["States", s => s[4]], ["Wars", s => s[1]], ["Conquered", s => s[2]], ["Rebelled", s => s[3]]];
+
+class Side {
+  constructor(name) {
+    this.name = name;
+    const root = document.querySelector("." + name.toLowerCase());
+    this.year = root.querySelector(".year");
+    this.canvas = root.querySelector("canvas");
+    this.pen = this.canvas.getContext("2d");
+    this.land = Object.assign(document.createElement("canvas"), { width: SIZE, height: SIZE });
+    this.landPen = this.land.getContext("2d");
+    this.image = this.landPen.createImageData(SIZE, SIZE);
+    const list = root.querySelector(".stats");
+    this.facts = FACTS.map(([label]) => {
+      const row = list.appendChild(document.createElement("div"));
+      row.appendChild(document.createElement("dt")).textContent = label;
+      return row.appendChild(document.createElement("dd"));
+    });
+    this.reset();
+  }
+  reset() {
+    this.shown = -1;
+    this.rulers = new Int32Array(count).fill(-1);
+    this.taken = [];
+  }
+  setPace(us) {
+    this.ends = [0];
+    for (const t of us) this.ends.push(this.ends.at(-1) + t / 1e6);
+    this.total = this.ends.at(-1);
+  }
+  /** The year it had reached after this many seconds, with a fraction. */
+  at(seconds) {
+    if (seconds >= this.total) return RACE.years;
+    let lo = 0, hi = RACE.years;
+    while (hi - lo > 1) { const mid = lo + hi >> 1; if (this.ends[mid] <= seconds) lo = mid; else hi = mid; }
+    return lo + (seconds - this.ends[lo]) / (this.ends[lo + 1] - this.ends[lo]);
+  }
+  goTo(year) {
+    if (year === this.shown) return;
+    if (year < this.shown) this.reset();
+    while (this.shown < year) {
+      const list = RACE.changes[++this.shown];
+      this.taken = this.taken.filter(t => t.year > this.shown - 3);
+      for (let i = 0; i < list.length; i += 2) {
+        if (this.rulers[list[i]] >= 0 && list[i + 1] >= 0 && this.shown) this.taken.push({ star: list[i], year: this.shown });
+        this.rulers[list[i]] = list[i + 1];
+      }
+    }
+    const { data } = this.image, rulers = this.rulers;
+    for (let p = 0; p < near.length; p++) {
+      const star = near[p], o = p * 4;
+      const ruler = star < 0 ? -1 : rulers[star];
+      if (ruler < 0) { data[o + 3] = 0; continue; }
+      const right = near[p + 1] ?? -1, below = near[p + SIZE] ?? -1;
+      const edge = (right < 0 ? -1 : rulers[right]) !== ruler || (below < 0 ? -1 : rulers[below]) !== ruler;
+      const c = colour(ruler), k = edge ? 1.45 : 0.82;
+      data[o] = c[0] * k; data[o + 1] = c[1] * k; data[o + 2] = c[2] * k; data[o + 3] = edge ? 255 : 205;
+    }
+    this.landPen.putImageData(this.image, 0, 0);
+    const stats = RACE.stats[Math.max(0, year - 1)];
+    FACTS.forEach(([, show], i) => { this.facts[i].textContent = show(stats); });
+  }
+  draw(seconds) {
+    const now = this.at(seconds), year = Math.floor(now);
+    this.goTo(year);
+    this.year.textContent = year;
+    const { canvas, pen } = this, dpr = Math.min(devicePixelRatio || 1, 2);
+    const w = Math.round(canvas.clientWidth * dpr), h = Math.round(canvas.clientHeight * dpr);
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+    const scale = Math.min(w, h) / SIZE;
+    pen.setTransform(1, 0, 0, 1, 0, 0);
+    pen.clearRect(0, 0, w, h);
+    pen.setTransform(scale, 0, 0, scale, (w - SIZE * scale) / 2, (h - SIZE * scale) / 2);
+    pen.drawImage(this.land, 0, 0);
+    pen.fillStyle = "rgba(244,236,223,.42)";
+    for (let i = 0; i < count; i++) pen.fillRect(xs[i] - 0.5, ys[i] - 0.5, 1, 1);
+    for (const t of this.taken) {
+      const age = (now - t.year) / 2.5;
+      if (age < 0 || age > 1) continue;
+      pen.fillStyle = `rgba(255,250,240,${0.75 * (1 - age)})`;
+      pen.beginPath(); pen.arc(xs[t.star], ys[t.star], 2 + 4 * age, 0, 7); pen.fill();
+    }
+    pen.fillStyle = "#fffaf0";
+    const month = now * 12;
+    for (const path of RACE.ships) {
+      let lo = 0, hi = path.length / 2;
+      while (hi - lo > 1) { const mid = lo + hi >> 1; if (path[2 * mid] <= month) lo = mid; else hi = mid; }
+      let x = xs[path[2 * lo + 1]], y = ys[path[2 * lo + 1]];
+      if (2 * lo + 2 < path.length) {
+        const arrive = path[2 * lo + 2], trip = Math.min(arrive - path[2 * lo], 2), next = path[2 * lo + 3];
+        const done = Math.max(0, 1 - (arrive - month) / trip);
+        x += (xs[next] - x) * done; y += (ys[next] - y) * done;
+      }
+      pen.fillRect(x - 1.1, y - 1.1, 2.2, 2.2);
+    }
+  }
+}
+
+const sides = [new Side("Blood"), new Side("Rust")];
+let seconds = 0, playing = !matchMedia("(prefers-reduced-motion: reduce)").matches, last = null;
+const length = () => Math.max(...sides.map(s => s.total));
+const speed = () => 2 ** $("speed").value;
+
+function lead() {
+  const [a, b] = sides, done = sides.filter(s => seconds >= s.total);
+  if (done.length === 2) {
+    const [first, second] = a.total <= b.total ? [a, b] : [b, a];
+    return `${first.name} finished ${RACE.years} years in ${first.total.toFixed(2)} s, ${second.name} in ${second.total.toFixed(2)} s`;
+  }
+  const gap = a.at(seconds) - b.at(seconds);
+  if (Math.abs(gap) < 0.05) return "Neck and neck";
+  return `${gap > 0 ? a.name : b.name} is ${Math.abs(gap).toFixed(1)} years ahead`;
+}
+function draw() {
+  for (const side of sides) side.draw(seconds);
+  $("lead").textContent = lead();
+  $("time").value = 1000 * seconds / length();
+  $("play").textContent = seconds >= length() ? "Race again" : playing ? "Pause" : "Play";
+  const s = speed();
+  $("pace").textContent = s === 1 ? "real speed" : s < 1 ? `${1 / s}x slower` : `${s}x faster`;
+}
+function frame(now) {
+  if (playing && last !== null) {
+    seconds = Math.min(length(), seconds + (now - last) / 1000 * speed());
+    draw();
+    if (seconds >= length()) { playing = false; draw(); }
+  }
+  last = now;
+  requestAnimationFrame(frame);
+}
+function choose() {
+  for (const side of sides) side.setPace(RACE.paces[$("threads").value][side.name]);
+}
+for (const t of Object.keys(RACE.paces)) $("threads").add(new Option(t, t, t === "16", t === "16"));
+$("threads").onchange = () => { choose(); seconds = 0; playing = true; draw(); };
+$("speed").oninput = draw;
+$("time").oninput = e => { playing = false; seconds = e.target.value / 1000 * length(); draw(); };
+$("play").onclick = () => { if (seconds >= length()) { seconds = 0; playing = true; } else playing = !playing; draw(); };
+new ResizeObserver(draw).observe(document.querySelector("main"));
+choose();
+// index.html#70 opens at the moment the leader reaches year 70, paused.
+const start = Math.min(RACE.years, parseInt(location.hash.slice(1)));
+if (start) { playing = false; seconds = Math.min(...sides.map(s => s.ends[start])); }
+draw();
+requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>

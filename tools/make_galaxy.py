@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Make a galaxy file: make_galaxy.py STARS PLANETS PEOPLE SHIPS [SEED] > galaxy.txt"""
+"""Make a galaxy file: make_galaxy.py STARS PLANETS PEOPLE SHIPS STATES [SEED] > galaxy.txt"""
 import math
 import random
 import sys
 
 
 def main():
-    stars, planets, people, ships = map(int, sys.argv[1:5])
-    seed = int(sys.argv[5]) if len(sys.argv) > 5 else 42
+    stars, planets, people, ships, states = map(int, sys.argv[1:6])
+    seed = int(sys.argv[6]) if len(sys.argv) > 6 else 42
     rng = random.Random(seed)
     radius = 100 * math.sqrt(stars)
 
@@ -30,14 +30,14 @@ def main():
     def dist(a, b):
         return math.hypot(pos[a][0] - pos[b][0], pos[a][1] - pos[b][1])
 
-    def near(i, want):
+    def near(i, want, skip=lambda j: False):
+        """The closest `want` other stars, leaving out those to skip."""
         cx, cy = int(pos[i][0] // cell), int(pos[i][1] // cell)
         r = 1
         while True:
             found = [j for gx in range(cx - r, cx + r + 1) for gy in range(cy - r, cy + r + 1)
-                     for j in grid.get((gx, gy), ()) if j != i]
-            close = [j for j in found if dist(i, j) <= r * cell]
-            if len(close) >= want or r * cell > 2 * radius:
+                     for j in grid.get((gx, gy), ()) if j != i and not skip(j)]
+            if sum(dist(i, j) <= r * cell for j in found) >= want or r * cell > 2 * radius:
                 return sorted(found, key=lambda j: (dist(i, j), j))[:want]
             r += 1
 
@@ -52,18 +52,20 @@ def main():
 
     for a, b in lanes:
         parent[root(a)] = root(b)
-    while len({root(i) for i in range(stars)}) > 1:
+    while True:
         groups = {}
         for i in range(stars):
             groups.setdefault(root(i), []).append(i)
-        small = min(groups.values(), key=lambda g: (len(g), g[0]))
-        inside = set(small)
-        a, b = min(((i, j) for i in small for j in range(stars) if j not in inside),
-                   key=lambda e: (dist(*e), e))
-        lanes.add((min(a, b), max(a, b)))
-        parent[root(a)] = root(b)
+        if len(groups) == 1:
+            break
+        for group in sorted(groups.values(), key=lambda g: (len(g), g[0]))[:-1]:
+            home = root(group[0])
+            a, b = min(((i, j) for i in group for j in near(i, 1, lambda j: root(j) == home)),
+                       key=lambda e: (dist(*e), e))
+            lanes.add((min(a, b), max(a, b)))
+            parent[home] = root(b)
 
-    out = ["galaxy v1", f"seed {seed}", f"stars {stars}"]
+    out = ["galaxy v2", f"seed {seed}", f"stars {stars}"]
     out += [f"{int(x + radius)} {int(y + radius)} {rng.choice((0, 0, 5, 10, 20, 60))}" for x, y in pos]
     out.append(f"lanes {len(lanes)}")
     out += [f"{a} {b} {min(4, 1 + int(dist(a, b) // 90))}" for a, b in sorted(lanes)]
@@ -74,7 +76,7 @@ def main():
         pop = max(10, int(people * w / total))
         rich = [rng.randint(8, 60), rng.randint(3, 30), rng.randint(3, 30), rng.randint(2, 20)]
         out.append(f"{rng.randrange(stars)} {pop * 2} {pop} " + " ".join(map(str, rich)))
-    out.append(f"ships {ships}")
+    out += [f"ships {ships}", f"states {states}"]
     print("\n".join(out))
 
 

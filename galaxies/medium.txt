@@ -1,4 +1,4 @@
-galaxy v1
+galaxy v2
 seed 42
 stars 2000
 6801 7185 5
@@ -15843,3 +15843,4 @@ planets 10000
 87 230 115 46 24 8 16
 1892 76 38 30 21 22 10
 ships 5000
+states 50

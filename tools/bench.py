@@ -22,7 +22,7 @@ SIMS = {
 
 def run(path, galaxy, years, threads):
     env = dict(os.environ, RAYON_NUM_THREADS=threads, BLOOD_THREADS=threads)
-    cmd = [str(ROOT / path), str(ROOT / "galaxies" / f"{galaxy}.txt"), years]
+    cmd = [str(ROOT / path), str(galaxy), years]
     if "CPUS" in os.environ:
         cmd = ["taskset", "-c", os.environ["CPUS"], *cmd]
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
@@ -44,7 +44,7 @@ def main():
     histories = set()
     for i in range(runs + 1):
         for name, path in SIMS.items():
-            history, times = run(path, galaxy, years, threads)
+            history, times = run(path, ROOT / "galaxies" / f"{galaxy}.txt", years, threads)
             histories.add(history)
             if i:  # the first round only warms up
                 results[name].append(times)
@@ -52,13 +52,14 @@ def main():
         sys.exit("the histories differ")
 
     print(f"{galaxy}, {years} years, {threads} thread(s), median of {runs}")
-    print("| | Simulate | Range | People | Movers | Trade | Load | Memory |")
-    print("|---|---|---|---|---|---|---|---|")
+    print("| | Simulate | Range | People | Movers | Trade | States | Load | Memory |")
+    print("|---|---|---|---|---|---|---|---|---|")
     for name, rows in results.items():
         mid = {k: round(statistics.median(r[k] for r in rows)) for k in rows[0]}
         sims = [r["sim"] for r in rows]
         print(f"| {name} | {mid['sim']} ms | {min(sims)}-{max(sims)} | {mid['people']} ms | {mid['arrive']} ms "
-              f"| {mid['trade']} ms | {mid['load']} ms | {mid['mb']} MB |")
+              f"| {mid['trade']} ms | {mid['states']} ms | {mid['load']} ms | {mid['mb']} MB |")
 
 
-main()
+if __name__ == "__main__":
+    main()

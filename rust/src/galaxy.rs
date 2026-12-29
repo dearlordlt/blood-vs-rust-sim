@@ -29,6 +29,7 @@ pub struct Galaxy {
     pub stars: Vec<Star>,
     pub sites: Vec<Site>,
     pub ships: u32,
+    pub states: u32,
 }
 
 /// SplitMix64: every dice roll in the simulation.
@@ -63,10 +64,10 @@ impl Numbers<'_> {
 }
 
 impl Galaxy {
-    /// `None` when the text is cut short or not a version 1 galaxy.
+    /// `None` when the text is cut short or not a version 2 galaxy.
     pub fn parse(text: &[u8]) -> Option<Galaxy> {
         let mut nums = Numbers { text, at: 0 };
-        if nums.next()? != 1 {
+        if nums.next()? != 2 {
             return None;
         }
         let seed = u64::from(nums.next()?);
@@ -117,6 +118,7 @@ impl Galaxy {
             stars,
             sites,
             ships: nums.next()?,
+            states: nums.next()?,
         })
     }
 }

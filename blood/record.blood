@@ -1,0 +1,59 @@
+/// What the viewer shows: who rules which planet, and where a few hundred ships fly.
+namespace galaxy_sim
+
+priv const SHIPS: u64 = 400
+
+pub struct Recorder {
+    priv out: std.bytes.Bytes
+    priv owners: Vec<u32>
+    /// Every how many ships one is recorded, and the star each was last seen at.
+    priv step: u64
+    priv stars: Vec<u32>
+    priv month: u32
+}
+
+/// An owner as the viewer reads it: -1 for nobody.
+priv fn shown(owner: u32) -> i64 { if owner == NOBODY { -1 } else { owner.to_i64() } }
+
+pub fn Recorder.new(planets: Vec<Planet>, ships: Vec<Ship>) -> Recorder {
+    let step = std.num.max(ships.len() / SHIPS, 1)
+    let stars: Vec<u32> = []
+    let out = std.bytes.Bytes.new()
+    for i in 0..planets.len() { out.push_str("owner $i ${shown(planets[i].owner)}\n") }
+    let at: u64 = 0
+    while at < ships.len() {
+        out.push_str("ship 0 ${stars.len()} ${ships[at].star}\n")
+        stars.push(ships[at].star)
+        at += step
+    }
+    Recorder { out, owners: [p.owner for p in planets], step, stars, month: 0 }
+}
+
+pub fn Recorder.month(mut rec: Recorder, ships: Vec<Ship>) {
+    rec.month += 1
+    for i in 0..rec.stars.len() {
+        let star = ships[i * rec.step].star
+        if star != rec.stars[i] {
+            rec.stars[i] = star
+            rec.out.push_str("ship ${rec.month} $i $star\n")
+        }
+    }
+}
+
+pub fn Recorder.year(mut rec: Recorder, year: u64, planets: Vec<Planet>, events: Events) {
+    let people: u64 = 0
+    for p in planets { people += p.people.len() }
+    rec.out.push_str("year $year $people ${events.wars} ${events.conquered} ${events.rebelled}\n")
+    for i in 0..planets.len() {
+        let owner = planets[i].owner
+        if owner != rec.owners[i] {
+            rec.owners[i] = owner
+            rec.out.push_str("owner $i ${shown(owner)}\n")
+        }
+    }
+}
+
+pub fn Recorder.save(move rec: Recorder, path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let Recorder { out, .. } = move rec
+    std.sys.Fs.write(path, std.bytes.Bytes.into_vec(move out))?
+}

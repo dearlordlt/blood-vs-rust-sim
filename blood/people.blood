@@ -25,7 +25,16 @@ pub struct Planet {
     pub leaving: Vec<Mover>
     pub born: u64
     pub died: u64
+    /// The state that rules here, or `NOBODY`.
+    pub owner: u32
+    /// The state its owner is at war with, or `NOBODY`.
+    pub enemy: u32
+    pub tax: i64
+    pub revenue: i64
+    pub unrest: i64
 }
+
+pub const NOBODY: u32 = std.u32.MAX
 
 priv const BASE_PRICE: [i64; 4] = [100, 150, 200, 400]
 
@@ -48,7 +57,19 @@ pub fn Planet.settle(site: Site, index: u64, seed: u64) -> Planet {
             mood: 60,
         })
     }
-    let planet = Planet { stock: wanted(people.len()), price: [0; 4], people, leaving: [], born: 0, died: 0 }
+    let planet = Planet {
+        stock: wanted(people.len()),
+        price: [0; 4],
+        people,
+        leaving: [],
+        born: 0,
+        died: 0,
+        owner: NOBODY,
+        enemy: NOBODY,
+        tax: 0,
+        revenue: 0,
+        unrest: 0,
+    }
     planet.update_prices()
     planet
 }
@@ -66,7 +87,8 @@ pub fn Planet.appeal(planet: Planet, site: Site) -> i64 {
     let n = planet.people.len().to_i64()
     let food = std.num.clamp(planet.stock[FOOD] * 10 / (n + 1), 0, 200)
     let room = std.num.clamp((site.capacity - n) * 100 / site.capacity, -100, 100)
-    food + room
+    let war: i64 = if planet.enemy == NOBODY { 0 } else { 50 }
+    food + room - war
 }
 
 pub fn Planet.best_job(planet: Planet, site: Site) -> u8 {
@@ -97,6 +119,10 @@ pub fn Planet.live_a_year(mut planet: Planet, here: u32, galaxy: Galaxy, appeal:
     let made: [i64; 4] = [0; 4]
     let children: Vec<Person> = []
     let kept: u64 = 0
+    let tax = planet.tax
+    let at_war = planet.enemy != NOBODY
+    let revenue: i64 = 0
+    let moods: i64 = 0
 
     for i in 0..count {
         let p = planet.people[i]
@@ -119,11 +145,16 @@ pub fn Planet.live_a_year(mut planet: Planet, here: u32, galaxy: Galaxy, appeal:
             p.mood = less(p.mood, 5)
         }
 
+        if at_war { p.mood = less(p.mood, 2) }
+
         let wealth = p.wealth.to_i64()
         if p.age >= 16 && p.age < 70 {
             let out = site.rich[p.job] * (500 + p.skill.to_i64()) * p.health.to_i64() / 40_000
             made[p.job] += out
-            wealth += out * price[p.job] / 100
+            let pay = out * price[p.job] / 100
+            let due = pay * tax / 100
+            wealth += pay - due
+            revenue += due
             if roll(r, 0) < 200 { p.skill = std.num.min(p.skill + 5, 1000) }
             if roll(r, 1) < 100 { p.job = best_job }
         }
@@ -164,8 +195,15 @@ pub fn Planet.live_a_year(mut planet: Planet, here: u32, galaxy: Galaxy, appeal:
                 continue
             }
         }
+        moods += p.mood.to_i64()
         planet.people[kept] = p
         kept += 1
+    }
+
+    planet.revenue += revenue
+    if planet.owner != NOBODY {
+        let mood = moods / (kept.to_i64() + 1)
+        planet.unrest = std.num.clamp(planet.unrest + (45 - mood) / 5 + (tax - 10) / 5, 0, 100)
     }
 
     planet.born += children.len()

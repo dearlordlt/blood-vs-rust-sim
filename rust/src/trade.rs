@@ -1,7 +1,7 @@
 //! Part 2 of the year: ships look for deals and fly the star lanes.
 
 use crate::galaxy::{GOODS, Galaxy, mix};
-use crate::people::Planet;
+use crate::people::{NOBODY, Planet};
 use rayon::prelude::*;
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
@@ -16,10 +16,12 @@ pub struct Ship {
     pub good: u8,
     pub cargo: i64,
     pub lost: i64,
-    pub state: State,
+    /// The star it is at, or last passed.
+    pub star: u32,
+    pub course: Course,
 }
 
-pub enum State {
+pub enum Course {
     Docked { planet: u32, rest: u32 },
     Loading { planet: u32, voyage: Voyage },
     Flying(Voyage),
@@ -109,6 +111,9 @@ fn find_deal(
             if there == here {
                 continue;
             }
+            if planets[there as usize].owner == market.enemy && market.enemy != NOBODY {
+                continue;
+            }
             let taste = 768 + (mix(ship.id ^ u64::from(there)) & 511) as i64;
             let price = &planets[there as usize].price;
             for g in 0..GOODS {
@@ -153,18 +158,18 @@ fn find_deal(
 }
 
 /// Nothing worth buying: fly on empty to a random planet one lane away.
-fn wander(here: u32, r: u64, galaxy: &Galaxy) -> State {
+fn wander(here: u32, r: u64, galaxy: &Galaxy) -> Course {
     let lanes = &galaxy.stars[galaxy.sites[here as usize].star as usize].lanes;
     let lane = &lanes[(r % lanes.len() as u64) as usize];
     let planets = &galaxy.stars[lane.to as usize].planets;
     if planets.is_empty() {
-        return State::Docked {
+        return Course::Docked {
             planet: here,
             rest: 3,
         };
     }
     let dest = planets[((r >> 32) % planets.len() as u64) as usize];
-    State::Flying(Voyage {
+    Course::Flying(Voyage {
         dest,
         months: lane.months,
         route: vec![lane.to],
@@ -181,19 +186,20 @@ impl Ship {
             good: 0,
             cargo: 0,
             lost: 0,
-            state: State::Docked { planet, rest: 0 },
+            star: galaxy.sites[planet as usize].star,
+            course: Course::Docked { planet, rest: 0 },
         }
     }
 
     fn act(&mut self, galaxy: &Galaxy, planets: &[Planet], month_key: u64, search: &mut Search) {
-        match &mut self.state {
-            State::Docked { rest, .. } if *rest > 0 => *rest -= 1,
-            &mut State::Docked { planet, .. } => {
-                self.state = match find_deal(self, planet, galaxy, planets, search) {
+        match &mut self.course {
+            Course::Docked { rest, .. } if *rest > 0 => *rest -= 1,
+            &mut Course::Docked { planet, .. } => {
+                self.course = match find_deal(self, planet, galaxy, planets, search) {
                     Some(deal) => {
                         self.good = deal.good;
                         self.cargo = deal.load;
-                        State::Loading {
+                        Course::Loading {
                             planet,
                             voyage: deal.voyage,
                         }
@@ -201,12 +207,13 @@ impl Ship {
                     None => wander(planet, mix(month_key ^ self.id), galaxy),
                 }
             }
-            State::Flying(voyage) => {
+            Course::Flying(voyage) => {
                 voyage.months -= 1;
                 if voyage.months > 0 {
                     return;
                 }
                 if let Some(star) = voyage.route.pop() {
+                    self.star = star;
                     let star = &galaxy.stars[star as usize];
                     if mix(month_key ^ self.id) & 1023 < u64::from(star.danger) {
                         let stolen = (self.cargo + 1) / 2;
@@ -222,11 +229,11 @@ impl Ship {
                         return;
                     }
                 }
-                self.state = State::Arrived {
+                self.course = Course::Arrived {
                     planet: voyage.dest,
                 };
             }
-            State::Loading { .. } | State::Arrived { .. } => {}
+            Course::Loading { .. } | Course::Arrived { .. } => {}
         }
     }
 
@@ -234,30 +241,33 @@ impl Ship {
     fn deal(&mut self, planets: &mut [Planet]) -> bool {
         let good = usize::from(self.good);
         let mut sold = false;
-        self.state = match std::mem::replace(&mut self.state, State::Docked { planet: 0, rest: 0 })
-        {
-            State::Loading { planet, voyage } => {
-                let market = &mut planets[planet as usize];
-                self.cargo = self.cargo.min(market.stock[good] / 2);
-                if self.cargo < MIN_LOAD {
-                    self.cargo = 0;
-                    State::Docked { planet, rest: 1 }
-                } else {
-                    market.stock[good] -= self.cargo;
-                    self.cash -= self.cargo * market.price[good] / 100;
-                    State::Flying(voyage)
+        self.course =
+            match std::mem::replace(&mut self.course, Course::Docked { planet: 0, rest: 0 }) {
+                Course::Loading { planet, voyage } => {
+                    let market = &mut planets[planet as usize];
+                    self.cargo = self.cargo.min(market.stock[good] / 2);
+                    if self.cargo < MIN_LOAD {
+                        self.cargo = 0;
+                        Course::Docked { planet, rest: 1 }
+                    } else {
+                        market.stock[good] -= self.cargo;
+                        self.cash -= self.cargo * market.price[good] / 100;
+                        Course::Flying(voyage)
+                    }
                 }
-            }
-            State::Arrived { planet } => {
-                let market = &mut planets[planet as usize];
-                market.stock[good] += self.cargo;
-                self.cash += self.cargo * market.price[good] / 100;
-                sold = self.cargo > 0;
-                self.cargo = 0;
-                State::Docked { planet, rest: 0 }
-            }
-            other => other,
-        };
+                Course::Arrived { planet } => {
+                    let market = &mut planets[planet as usize];
+                    market.stock[good] += self.cargo;
+                    let pay = self.cargo * market.price[good] / 100;
+                    let duty = if market.owner == NOBODY { 0 } else { pay / 20 };
+                    market.revenue += duty;
+                    self.cash += pay - duty;
+                    sold = self.cargo > 0;
+                    self.cargo = 0;
+                    Course::Docked { planet, rest: 0 }
+                }
+                other => other,
+            };
         self.cash = (self.cash - 5).max(500);
         sold
     }
@@ -266,7 +276,7 @@ impl Ship {
 /// One month of trade. Returns how many cargoes were sold.
 pub fn month(galaxy: &Galaxy, planets: &mut [Planet], ships: &mut [Ship], month_key: u64) -> u64 {
     let markets = &*planets;
-    ships.par_chunks_mut(512).for_each(|ships| {
+    ships.par_chunks_mut(128).for_each(|ships| {
         let mut search = Search::new(galaxy.stars.len());
         for ship in ships {
             ship.act(galaxy, markets, month_key, &mut search);

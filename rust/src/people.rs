@@ -20,7 +20,16 @@ pub struct Planet {
     leaving: Vec<(u32, Person)>,
     pub born: u64,
     pub died: u64,
+    /// The state that rules here, or `NOBODY`.
+    pub owner: u32,
+    /// The state its owner is at war with, or `NOBODY`.
+    pub enemy: u32,
+    pub tax: i64,
+    pub revenue: i64,
+    pub unrest: i64,
 }
+
+pub const NOBODY: u32 = u32::MAX;
 
 const BASE_PRICE: [i64; GOODS] = [100, 150, 200, 400];
 
@@ -52,6 +61,11 @@ impl Planet {
             leaving: Vec::new(),
             born: 0,
             died: 0,
+            owner: NOBODY,
+            enemy: NOBODY,
+            tax: 0,
+            revenue: 0,
+            unrest: 0,
         };
         planet.update_prices();
         planet
@@ -70,7 +84,8 @@ impl Planet {
         let n = self.people.len() as i64;
         let food = (self.stock[FOOD] * 10 / (n + 1)).clamp(0, 200);
         let room = ((site.capacity - n) * 100 / site.capacity).clamp(-100, 100);
-        food + room
+        let war = if self.enemy == NOBODY { 0 } else { 50 };
+        food + room - war
     }
 
     fn best_job(&self, site: &Site) -> u8 {
@@ -93,6 +108,8 @@ impl Planet {
         let mut children = Vec::new();
         let (stock, price, leaving) = (&mut self.stock, &self.price, &mut self.leaving);
         let mut died = 0;
+        let (tax, at_war) = (self.tax, self.enemy != NOBODY);
+        let (mut revenue, mut moods) = (0, 0);
 
         self.people.retain_mut(|p| {
             let r = mix(year_key ^ p.id);
@@ -117,13 +134,20 @@ impl Planet {
                 p.mood = p.mood.saturating_sub(5);
             }
 
+            if at_war {
+                p.mood = p.mood.saturating_sub(2);
+            }
+
             let mut wealth = i64::from(p.wealth);
             if (16..70).contains(&p.age) {
                 let job = usize::from(p.job);
                 let out =
                     site.rich[job] * (500 + i64::from(p.skill)) * i64::from(p.health) / 40_000;
                 made[job] += out;
-                wealth += out * price[job] / 100;
+                let pay = out * price[job] / 100;
+                let due = pay * tax / 100;
+                wealth += pay - due;
+                revenue += due;
                 if roll(0) < 200 {
                     p.skill = (p.skill + 5).min(1000);
                 }
@@ -175,8 +199,15 @@ impl Planet {
                 leaving.push((to, moved));
                 return false;
             }
+            moods += i64::from(p.mood);
             true
         });
+
+        self.revenue += revenue;
+        if self.owner != NOBODY {
+            let mood = moods / (self.people.len() as i64 + 1);
+            self.unrest = (self.unrest + (45 - mood) / 5 + (tax - 10) / 5).clamp(0, 100);
+        }
 
         self.born += children.len() as u64;
         self.died += died;
