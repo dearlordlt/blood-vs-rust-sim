@@ -1,0 +1,240 @@
+/// Part 2 of the year: ships look for deals and fly the star lanes.
+namespace galaxy_sim
+
+priv const RANGE: u32 = 6
+priv const HOLD: i64 = 200
+priv const MIN_LOAD: i64 = 10
+
+pub struct Ship {
+    pub id: u64
+    pub cash: i64
+    pub good: u8
+    pub cargo: i64
+    pub lost: i64
+    pub state: State
+}
+
+pub enum State {
+    Docked { planet: u32, rest: u32 }
+    Loading { planet: u32, voyage: Voyage }
+    Flying { voyage: Voyage }
+    Arrived { planet: u32 }
+}
+
+pub struct Voyage {
+    pub dest: u32
+    pub months: u32
+    /// Stars still to pass, the next one last.
+    pub route: Vec<u32>
+}
+
+/// Working memory for route finding, reused between searches.
+priv struct Search {
+    dist: Vec<u32>
+    from: Vec<u32>
+    touched: Vec<u32>
+    queue: std.BinaryHeap<std.Reverse<u64>>
+}
+
+priv fn Search.new(stars: u64) -> Search {
+    Search { dist: Vec.filled(stars, std.u32.MAX), from: Vec.filled(stars, 0), touched: [], queue: std.BinaryHeap.new() }
+}
+
+priv fn Search.reach(mut search: Search, star: u32, dist: u32, from: u32) {
+    if dist < search.dist[star] {
+        if search.dist[star] == std.u32.MAX { search.touched.push(star) }
+        search.dist[star] = dist
+        search.from[star] = from
+        search.queue.push(std.Reverse.new(dist.to_u64() << 32 | star.to_u64()))
+    }
+}
+
+priv fn Search.reset(mut search: Search) {
+    for star in search.touched { search.dist[star] = std.u32.MAX }
+    search.touched.clear()
+    search.queue.clear()
+}
+
+priv struct Deal {
+    good: u64
+    load: i64
+    voyage: Voyage
+}
+
+/// Where the best trade so far goes.
+@derive(Copy)
+priv struct Choice {
+    planet: u32
+    star: u32
+    good: u64
+}
+
+/// The best trade in range of `here`.
+priv fn find_deal(ship: Ship, here: u32, galaxy: Galaxy, planets: [Planet], mut search: Search) -> Option<Deal> {
+    let price = planets[here].price
+    let load: [i64; 4] = [0; 4]
+    let any = false
+    for g in 0..GOODS {
+        load[g] = std.num.min(std.num.min(HOLD, planets[here].stock[g] / 2), ship.cash * 100 / price[g])
+        if load[g] >= MIN_LOAD { any = true }
+    }
+    if !any { return .None }
+
+    let home = galaxy.sites[here].star
+    let best: i64 = 0
+    let choice: Option<Choice> = .None
+    search.reach(home, 0, home)
+    while search.queue.pop() is .Some(next) {
+        let dist = (next.value >> 32).to_u32()
+        let star = next.value.to_u32()
+        if dist > search.dist[star] { continue }
+        for there in galaxy.stars[star].planets {
+            if there == here { continue }
+            let taste = 768 + (mix(ship.id ^ there.to_u64()) & 511).to_i64()
+            let offer = planets[there].price
+            for g in 0..GOODS {
+                let margin = offer[g] - price[g]
+                if margin <= 0 || load[g] < MIN_LOAD { continue }
+                let score = margin * load[g] * taste / (dist + 2).to_i64()
+                if score > best {
+                    best = score
+                    choice = .Some(Choice { planet: there, star, good: g })
+                }
+            }
+        }
+        for lane in galaxy.stars[star].lanes {
+            if dist + lane.months <= RANGE { search.reach(lane.to, dist + lane.months, star) }
+        }
+    }
+
+    let deal: Option<Deal> = .None
+    if choice is .Some(c) {
+        let route: Vec<u32> = []
+        let star = c.star
+        while star != home {
+            route.push(star)
+            star = search.from[star]
+        }
+        let months: u32 = if route.is_empty() { 1 } else { search.dist[route[route.len() - 1]] }
+        deal = .Some(Deal { good: c.good, load: load[c.good], voyage: Voyage { dest: c.planet, months, route } })
+    }
+    search.reset()
+    deal
+}
+
+/// Nothing worth buying: fly on empty to a random planet one lane away.
+priv fn wander(here: u32, r: u64, galaxy: Galaxy) -> State {
+    let lanes = galaxy.stars[galaxy.sites[here].star].lanes.view_of()
+    let lane = lanes[r % lanes.len()]
+    let planets = galaxy.stars[lane.to].planets.view_of()
+    if planets.is_empty() { return .Docked { planet: here, rest: 3 } }
+    let dest = planets[(r >> 32) % planets.len()]
+    .Flying(Voyage { dest, months: lane.months, route: [lane.to] })
+}
+
+priv fn lane_months(star: Star, to: u32) -> u32 {
+    for lane in star.lanes {
+        if lane.to == to { return lane.months }
+    }
+    1
+}
+
+pub fn Ship.launch(index: u32, galaxy: Galaxy) -> Ship {
+    let id = mix(~galaxy.seed ^ mix(index.to_u64()))
+    let planet = (id % galaxy.sites.len()).to_u32()
+    Ship { id, cash: 5000, good: 0, cargo: 0, lost: 0, state: .Docked { planet, rest: 0 } }
+}
+
+/// Takes the ship's state out, leaving a placeholder that costs nothing.
+@inline
+priv fn Ship.take_state(mut ship: Ship) -> State {
+    std.mem.replace(mut ship.state, State.Docked { planet: 0, rest: 0 })
+}
+
+pub fn Ship.act(mut ship: Ship, galaxy: Galaxy, planets: [Planet], month_key: u64, mut search: Search) {
+    ship.state = match move ship.take_state() {
+        .Docked { planet, rest } => {
+            if rest > 0 {
+                .Docked { planet, rest: rest - 1 }
+            } else {
+                match move find_deal(ship, planet, galaxy, planets, mut search) {
+                    .Some(deal) => {
+                        ship.good = deal.good.to_u8()
+                        ship.cargo = deal.load
+                        .Loading { planet, voyage: deal.voyage }
+                    }
+                    .None => wander(planet, mix(month_key ^ ship.id), galaxy)
+                }
+            }
+        }
+        .Flying(voyage) => ship.fly(move voyage, galaxy, month_key)
+        .Loading { planet, voyage } => .Loading { planet, voyage }
+        .Arrived { planet } => .Arrived { planet }
+    }
+}
+
+priv fn Ship.fly(mut ship: Ship, move voyage: Voyage, galaxy: Galaxy, month_key: u64) -> State {
+    voyage.months -= 1
+    if voyage.months > 0 { return .Flying(voyage) }
+    if (try voyage.route.pop()).ok() is .Some(at) {
+        let star = galaxy.stars[at]
+        if mix(month_key ^ ship.id) & 1023 < star.danger.to_u64() {
+            let stolen = (ship.cargo + 1) / 2
+            ship.cargo -= stolen
+            ship.lost += stolen
+        }
+        let left = voyage.route.len()
+        if left > 0 {
+            voyage.months = lane_months(star, voyage.route[left - 1])
+            return .Flying(voyage)
+        }
+    }
+    .Arrived { planet: voyage.dest }
+}
+
+/// Buys or sells. Returns whether the ship sold a cargo.
+pub fn Ship.deal(mut ship: Ship, mut planets: Vec<Planet>) -> bool {
+    let g = ship.good.to_u64()
+    let sold = false
+    ship.state = match move ship.take_state() {
+        .Loading { planet, voyage } => {
+            ship.cargo = std.num.min(ship.cargo, planets[planet].stock[g] / 2)
+            if ship.cargo < MIN_LOAD {
+                ship.cargo = 0
+                .Docked { planet, rest: 1 }
+            } else {
+                planets[planet].stock[g] -= ship.cargo
+                ship.cash -= ship.cargo * planets[planet].price[g] / 100
+                .Flying(voyage)
+            }
+        }
+        .Arrived { planet } => {
+            planets[planet].stock[g] += ship.cargo
+            ship.cash += ship.cargo * planets[planet].price[g] / 100
+            sold = ship.cargo > 0
+            ship.cargo = 0
+            .Docked { planet, rest: 0 }
+        }
+        .Docked { planet, rest } => .Docked { planet, rest }
+        .Flying(voyage) => .Flying(voyage)
+    }
+    ship.cash = std.num.max(ship.cash - 5, 500)
+    sold
+}
+
+/// One month of trade. Returns how many cargoes were sold.
+pub fn trade_month(galaxy: Galaxy, mut planets: Vec<Planet>, mut ships: Vec<Ship>, month_key: u64) -> u64 needs { std.tasks.Tasks } {
+    let markets = planets.view_of()
+    std.tasks.par_for_chunks_mut(mut ships.view_of_mut(), 512) { _, mut part =>
+        let search = Search.new(galaxy.stars.len())
+        for i in 0..part.len() { part[i].act(galaxy, markets, month_key, mut search) }
+    }
+    let sold: u64 = 0
+    for ship in mut ships {
+        if ship.deal(mut planets) { sold += 1 }
+    }
+    std.tasks.par_for_chunks_mut(mut planets.view_of_mut(), 256) { _, mut part =>
+        for i in 0..part.len() { part[i].update_prices() }
+    }
+    sold
+}

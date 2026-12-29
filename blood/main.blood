@@ -1,0 +1,115 @@
+/// galaxy-sim GALAXY YEARS [--check]
+///
+/// Prints the history to stdout and timings to stderr. `--check` prints every year with a
+/// fingerprint of the whole galaxy; without it, only the last year is printed.
+namespace galaxy_sim
+
+priv struct World {
+    planets: Vec<Planet>
+    ships: Vec<Ship>
+}
+
+@inline
+priv fn add(mut h: u64, v: u64) { h = mix(h ^ v) }
+
+priv fn add_voyage(mut h: u64, v: Voyage) {
+    add(mut h, v.dest.to_u64() << 32 | v.months.to_u64())
+    for star in v.route { add(mut h, star.to_u64()) }
+}
+
+priv fn fingerprint(world: World) -> u64 {
+    let h: u64 = 0
+    for planet in world.planets {
+        for g in 0..GOODS {
+            add(mut h, planet.stock[g].to_u64())
+            add(mut h, planet.price[g].to_u64())
+        }
+        for p in planet.people {
+            add(mut h, p.id)
+            add(mut h, p.wealth.to_u64() << 32 | p.skill.to_u64() << 16 | p.age.to_u64() << 8 | p.job.to_u64())
+            add(mut h, p.health.to_u64() << 8 | p.mood.to_u64())
+        }
+    }
+    for ship in world.ships {
+        add(mut h, ship.id)
+        add(mut h, ship.cash.to_u64())
+        add(mut h, ship.cargo.to_u64())
+        add(mut h, ship.good.to_u64())
+        match ship.state {
+            .Docked { planet, rest } => add(mut h, planet.to_u64() << 32 | rest.to_u64())
+            .Flying(v) => add_voyage(mut h, v)
+            .Loading { voyage, .. } => add_voyage(mut h, voyage)
+            .Arrived { planet } => add(mut h, planet.to_u64())
+        }
+    }
+    h
+}
+
+priv fn report(year: u64, world: World, moved: u64, sold: u64) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let people: u64 = 0
+    let born: u64 = 0
+    let died: u64 = 0
+    for p in world.planets {
+        people += p.people.len()
+        born += p.born
+        died += p.died
+    }
+    let lost: i64 = 0
+    for s in world.ships { lost += s.lost }
+    let line = std.bytes.Bytes.new()
+    line.push_str("year=$year people=$people born=$born died=$died moved=$moved sold=$sold stolen=$lost hash=")
+    line.push_hex(fingerprint(world), 16, .Lower)
+    line.push_byte('\n')
+    std.sys.Stdio.write_out(line)?
+}
+
+priv fn run(path: str, years: u64, check: bool) needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError, NotAGalaxy } {
+    let start = std.perf.now_ns()
+    let galaxy = Galaxy.parse(std.sys.Fs.read(path)?)?
+    let world = World {
+        planets: [Planet.settle(galaxy.sites[i], i, galaxy.seed) for i in 0..galaxy.sites.len()],
+        ships: [Ship.launch(i, galaxy) for i in 0..galaxy.ships],
+    }
+    let load_ns = std.perf.now_ns() - start
+
+    let moved: u64 = 0
+    let sold: u64 = 0
+    let live_ns: u64 = 0
+    let arrive_ns: u64 = 0
+    let trade_ns: u64 = 0
+    for year in 1..=years {
+        let year_key = mix(galaxy.seed ^ mix(year))
+        let t0 = std.perf.now_ns()
+        live(galaxy, mut world.planets, year_key)
+        let t1 = std.perf.now_ns()
+        moved += arrive(mut world.planets)
+        let t2 = std.perf.now_ns()
+        for month in 0..12u64 {
+            sold += trade_month(galaxy, mut world.planets, mut world.ships, mix(year_key.wrapping_add(month)))
+        }
+        live_ns += t1 - t0
+        arrive_ns += t2 - t1
+        trade_ns += std.perf.now_ns() - t2
+        if check || year == years { report(year, world, moved, sold)? }
+    }
+    let sim_ns = live_ns + arrive_ns + trade_ns
+    std.sys.Stdio.eprintln("load_ms=${load_ns / 1_000_000} people_ms=${live_ns / 1_000_000} arrive_ms=${arrive_ns / 1_000_000} trade_ms=${trade_ns / 1_000_000} sim_ms=${sim_ns / 1_000_000}")
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let args = std.os.args()
+        if args.len() < 2 {
+            std.sys.Stdio.eprintln("usage: galaxy-sim GALAXY YEARS [--check]")
+            return 2
+        }
+        try {
+            run(args[0], std.num.parse_u64(args[1])?, args.contains("--check"))?
+            0
+        } catch {
+            std.sys.IoError { path, .. } => { std.sys.Stdio.eprintln("galaxy-sim: cannot use $path"); 1 }
+            NotAGalaxy {} => { std.sys.Stdio.eprintln("galaxy-sim: ${args[0]} is not a galaxy file"); 1 }
+            std.Malformed { .. } | std.Overflow { .. } => { std.sys.Stdio.eprintln("galaxy-sim: YEARS must be a number"); 2 }
+        }
+    }
+}

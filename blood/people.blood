@@ -1,0 +1,222 @@
+/// Part 1 of the year: people eat, work, have children, move and die.
+namespace galaxy_sim
+
+@derive(Copy)
+pub struct Person {
+    pub id: u64
+    pub wealth: i32
+    pub skill: u16
+    pub age: u8
+    pub job: u8
+    pub health: u8
+    pub mood: u8
+}
+
+@derive(Copy)
+pub struct Mover {
+    pub to: u32
+    pub person: Person
+}
+
+pub struct Planet {
+    pub stock: [i64; 4]
+    pub price: [i64; 4]
+    pub people: Vec<Person>
+    pub leaving: Vec<Mover>
+    pub born: u64
+    pub died: u64
+}
+
+priv const BASE_PRICE: [i64; 4] = [100, 150, 200, 400]
+
+priv fn wanted(people: u64) -> [i64; 4] {
+    let n = people.to_i64()
+    [n * 10 + 100, n * 2 + 100, n * 2 + 100, n * 2 + 100]
+}
+
+pub fn Planet.settle(site: Site, index: u64, seed: u64) -> Planet {
+    let people = Vec.with_capacity<Person>(site.settlers.to_u64())
+    for i in 0..site.settlers.to_u64() {
+        let id = mix(seed ^ mix(index << 32 | i))
+        people.push(Person {
+            id,
+            wealth: ((id >> 32) % 200).to_i32(),
+            skill: (100 + (id >> 16) % 500).to_u16(),
+            age: (id % 70).to_u8(),
+            job: ((id >> 8) % 4).to_u8(),
+            health: 80,
+            mood: 60,
+        })
+    }
+    let planet = Planet { stock: wanted(people.len()), price: [0; 4], people, leaving: [], born: 0, died: 0 }
+    planet.update_prices()
+    planet
+}
+
+pub fn Planet.update_prices(mut planet: Planet) {
+    let want = wanted(planet.people.len())
+    for g in 0..GOODS {
+        let base = BASE_PRICE[g]
+        let price = 4 * base * want[g] / (3 * std.num.max(planet.stock[g], 0) + want[g])
+        planet.price[g] = std.num.max(price, base / 8)
+    }
+}
+
+pub fn Planet.appeal(planet: Planet, site: Site) -> i64 {
+    let n = planet.people.len().to_i64()
+    let food = std.num.clamp(planet.stock[FOOD] * 10 / (n + 1), 0, 200)
+    let room = std.num.clamp((site.capacity - n) * 100 / site.capacity, -100, 100)
+    food + room
+}
+
+pub fn Planet.best_job(planet: Planet, site: Site) -> u8 {
+    let best: u64 = 0
+    for g in 1..GOODS {
+        if planet.price[g] * site.rich[g] > planet.price[best] * site.rich[best] { best = g }
+    }
+    best.to_u8()
+}
+
+/// The `n`th ten-bit roll in `r`.
+@inline
+priv fn roll(r: u64, n: u64) -> u64 { (r >> (10 * n)) & 1023 }
+
+/// `x - n`, stopping at 0.
+@inline
+priv fn less(x: u8, n: u8) -> u8 { if x > n { x - n } else { 0 } }
+
+pub fn Planet.live_a_year(mut planet: Planet, here: u32, galaxy: Galaxy, appeal: [i64], year_key: u64) {
+    let site = galaxy.sites[here]
+    let best_job = planet.best_job(site)
+    let count = planet.people.len()
+    let room = site.capacity - count.to_i64()
+    let birth_chance = std.num.clamp(150 * room / site.capacity, 10, 150).to_u64()
+    let price = planet.price
+    let stock = planet.stock
+    let luxury_cost = (2 * price[LUXURY] / 100).to_i32()
+    let made: [i64; 4] = [0; 4]
+    let children: Vec<Person> = []
+    let kept: u64 = 0
+
+    for i in 0..count {
+        let p = planet.people[i]
+        let r = mix(year_key ^ p.id)
+        if p.age < 250 { p.age += 1 }
+
+        let need: i64 = if p.age < 14 { 6 } else { 10 }
+        if stock[FOOD] >= need {
+            stock[FOOD] -= need
+            p.health = std.num.min(p.health + 10, 100)
+            p.mood = std.num.min(p.mood + 2, 100)
+        } else {
+            p.health = less(p.health, 30)
+            p.mood = less(p.mood, 30)
+        }
+        if stock[FUEL] >= 1 {
+            stock[FUEL] -= 1
+        } else {
+            p.health = less(p.health, 5)
+            p.mood = less(p.mood, 5)
+        }
+
+        let wealth = p.wealth.to_i64()
+        if p.age >= 16 && p.age < 70 {
+            let out = site.rich[p.job] * (500 + p.skill.to_i64()) * p.health.to_i64() / 40_000
+            made[p.job] += out
+            wealth += out * price[p.job] / 100
+            if roll(r, 0) < 200 { p.skill = std.num.min(p.skill + 5, 1000) }
+            if roll(r, 1) < 100 { p.job = best_job }
+        }
+        p.wealth = std.num.clamp(wealth - need * price[FOOD] / 100, 0, 1_000_000).to_i32()
+
+        if luxury_cost < p.wealth / 4 && stock[LUXURY] >= 2 {
+            stock[LUXURY] -= 2
+            p.wealth -= luxury_cost
+            p.mood = std.num.min(p.mood + 5, 100)
+        } else {
+            p.mood = less(p.mood, 3)
+        }
+
+        let years = p.age.to_u64()
+        let risk: u64 = if years < 60 { 2 } else { 4 + (years - 60) * (years - 60) / 4 }
+        if p.health == 0 || roll(r, 3) < risk {
+            planet.died += 1
+            continue
+        }
+
+        if p.age >= 20 && p.age <= 40 && p.health > 50 && roll(r, 4) < birth_chance {
+            children.push(Person {
+                id: mix(p.id ^ year_key ^ 0xC41D),
+                wealth: 0,
+                skill: (100 + roll(r, 5) % 400).to_u16(),
+                age: 0,
+                job: best_job,
+                health: 80,
+                mood: 60,
+            })
+        }
+
+        if p.age >= 16 && ((p.mood < 30 && roll(r, 2) < 150) || roll(r, 2) < 3) {
+            if find_home(here, r, galaxy, appeal) is .Some(to) {
+                p.wealth /= 2
+                p.mood = 50
+                planet.leaving.push(Mover { to, person: p })
+                continue
+            }
+        }
+        planet.people[kept] = p
+        kept += 1
+    }
+
+    planet.born += children.len()
+    planet.people.truncate(kept)
+    planet.people.append_copy(children)
+
+    made[LUXURY] = std.num.min(made[LUXURY], 2 * stock[ORE])
+    stock[ORE] -= made[LUXURY] / 2
+    for g in 0..GOODS { stock[g] += made[g] - stock[g] / 8 }
+    planet.stock = stock
+}
+
+/// The most appealing of three random planets nearby, if it beats this one.
+priv fn find_home(here: u32, r: u64, galaxy: Galaxy, appeal: [i64]) -> Option<u32> {
+    let home = galaxy.sites[here].star
+    let lanes = galaxy.stars[home].lanes.view_of()
+    let best = appeal[here]
+    let found: Option<u32> = .None
+    for k in 0..3u64 {
+        let q = mix(r.wrapping_add(k))
+        let lane = q % (lanes.len() + 1)
+        let star = if lane == 0 { home } else { lanes[lane - 1].to }
+        let planets = galaxy.stars[star].planets.view_of()
+        if planets.is_empty() { continue }
+        let planet = planets[(q >> 32) % planets.len()]
+        if appeal[planet] > best {
+            best = appeal[planet]
+            found = .Some(planet)
+        }
+    }
+    found
+}
+
+pub fn live(galaxy: Galaxy, mut planets: Vec<Planet>, year_key: u64) needs { std.tasks.Tasks } {
+    let appeal: Vec<i64> = [planets[i].appeal(galaxy.sites[i]) for i in 0..planets.len()]
+    std.tasks.par_for_chunks_mut(mut planets.view_of_mut(), 16) { chunk, mut part =>
+        for i in 0..part.len() {
+            part[i].live_a_year((chunk * 16 + i).to_u32(), galaxy, appeal, year_key)
+        }
+    }
+}
+
+/// Movers join their new planets. Returns how many moved.
+pub fn arrive(mut planets: Vec<Planet>) -> u64 {
+    let moved: u64 = 0
+    for from in 0..planets.len() {
+        let leaving = std.mem.take(mut planets[from].leaving)
+        moved += leaving.len()
+        for m in leaving { planets[m.to].people.push(m.person) }
+        leaving.clear()
+        planets[from].leaving = move leaving // keep its memory for next year
+    }
+    moved
+}

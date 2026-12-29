@@ -1,0 +1,105 @@
+/// The map: everything that never changes after loading.
+namespace galaxy_sim
+
+pub const GOODS: u64 = 4
+pub const FOOD: u64 = 0
+pub const ORE: u64 = 1
+pub const FUEL: u64 = 2
+pub const LUXURY: u64 = 3
+
+pub struct Star {
+    pub danger: u32
+    pub lanes: Vec<Lane>
+    pub planets: Vec<u32>
+}
+
+@derive(Copy)
+pub struct Lane {
+    pub to: u32
+    pub months: u32
+}
+
+@derive(Copy)
+pub struct Site {
+    pub star: u32
+    pub capacity: i64
+    pub settlers: u32
+    pub rich: [i64; 4]
+}
+
+pub struct Galaxy {
+    pub seed: u64
+    pub stars: Vec<Star>
+    pub sites: Vec<Site>
+    pub ships: u32
+}
+
+/// The text is cut short or not a version 1 galaxy.
+@derive(Copy, Show)
+pub struct NotAGalaxy {}
+
+/// SplitMix64: every dice roll in the simulation.
+@inline @overflow(wrap)
+pub fn mix(x: u64) -> u64 {
+    let z = x + 0x9E37_79B9_7F4A_7C15
+    z = (z ^ (z >> 30)) * 0xBF58_476D_1CE4_E5B9
+    z = (z ^ (z >> 27)) * 0x94D0_49BB_1331_11EB
+    z ^ (z >> 31)
+}
+
+priv fn is_digit(c: u8) -> bool { c >= '0' && c <= '9' }
+
+/// The next number in `text` from `at`, skipping everything else.
+priv fn next_number(text: [u8], mut at: u64) -> u32 fails { NotAGalaxy } {
+    while at < text.len() && !is_digit(text[at]) { at += 1 }
+    if at == text.len() { fail NotAGalaxy {} }
+    let n: u64 = 0
+    while at < text.len() && is_digit(text[at]) {
+        n = n * 10 + (text[at] - '0').to_u64()
+        if n > std.u32.MAX.to_u64() { fail NotAGalaxy {} }
+        at += 1
+    }
+    n.to_u32()
+}
+
+priv fn next_below(text: [u8], mut at: u64, limit: u32) -> u32 fails { NotAGalaxy } {
+    let n = next_number(text, mut at)?
+    if n >= limit { fail NotAGalaxy {} }
+    n
+}
+
+pub fn Galaxy.parse(text: [u8]) -> Galaxy fails { NotAGalaxy } {
+    let at: u64 = 0
+    if next_number(text, mut at)? != 1 { fail NotAGalaxy {} }
+    let seed = next_number(text, mut at)?.to_u64()
+
+    let star_count = next_number(text, mut at)?
+    let stars = Vec.with_capacity<Star>(star_count.to_u64())
+    for _ in 0..star_count {
+        let _x = next_number(text, mut at)?
+        let _y = next_number(text, mut at)?
+        stars.push(Star { danger: next_number(text, mut at)?, lanes: [], planets: [] })
+    }
+
+    for _ in 0..next_number(text, mut at)? {
+        let a = next_below(text, mut at, star_count)?
+        let b = next_below(text, mut at, star_count)?
+        let months = next_number(text, mut at)?
+        stars[a].lanes.push(Lane { to: b, months })
+        stars[b].lanes.push(Lane { to: a, months })
+    }
+
+    let site_count = next_number(text, mut at)?
+    let sites = Vec.with_capacity<Site>(site_count.to_u64())
+    for planet in 0..site_count {
+        let star = next_below(text, mut at, star_count)?
+        stars[star].planets.push(planet)
+        let capacity = next_number(text, mut at)?.to_i64()
+        let settlers = next_number(text, mut at)?
+        let rich: [i64; 4] = [0; 4]
+        for g in 0..GOODS { rich[g] = next_number(text, mut at)?.to_i64() }
+        sites.push(Site { star, capacity, settlers, rich })
+    }
+    let ships = next_number(text, mut at)?
+    Galaxy { seed, stars, sites, ships }
+}
