@@ -82,7 +82,7 @@ Don't read much into the line counts: `rustfmt` spreads Rust code out. Before fo
 |---|---|
 | CPU | Intel Core i9-14900KF: 8 fast cores (up to 6.0 GHz, 2 threads each) and 16 slow cores (up to 4.4 GHz), 32 threads |
 | Cache | 36 MB L3, 32 MB L2 in total |
-| Memory | 128 GB |
+| Memory | 128 GB DDR5 at 5600 MT/s, 4 modules |
 | Board | MSI PRO Z790-P WIFI |
 | Disk | WD Blue SN580 2 TB NVMe, btrfs |
 | System | CachyOS, Linux 7.4.0-6-cachyos, glibc 2.44 |
