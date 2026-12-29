@@ -22,11 +22,11 @@ Time to simulate the large galaxy. Lower is better.
 | Rust | 3171 ms | 1251 ms | 919 ms | 870 ms |
 | Rust, overflow checks on | 3362 ms | 1323 ms | 974 ms | 891 ms |
 
-- On 1 and 8 threads there is no real difference. On 16, Blood is 3% faster, and its slowest run beat Rust's fastest.
+- On 1 and 8 threads there is no real difference. On 16, Blood is about 3.5% faster, and its slowest run beat Rust's fastest.
 - On 32 threads, which adds the slow cores, times jump around too much to name a winner: 734 to 902 ms for Blood and
   814 to 948 ms for Rust. In the 100-year race in the viewer, Rust won on 32 threads, 5.3 s to 6.0 s.
 - Blood always stops on integer overflow. Rust only does in the third row, so that is the like-for-like
-  comparison, and there Blood is 6 to 9% faster.
+  comparison, and there Blood is 6 to 10% faster.
 
 Smaller galaxies:
 
